@@ -11,7 +11,19 @@
  * [city]/[category]/page.tsx: acceptedSearchParams, then asString / asList /
  * asHours from lib/catalog-params) — the consumer side of the URL contract,
  * so a parameter the hero names differently from the page would show here.
+ *
+ * Time (part Б of «Кабинет партнёра на сайте», finding 3 of part 1): under
+ * the load of the whole run the heaviest tests here went over Jest's 5 s (4
+ * and 3 tests in two runs of three, 23.11.2026); alone they take 1–1.2 s. It is
+ * not the hero: measured 29.11.2026 on the heaviest case (15 presses,
+ * «Применить», «Найти»), React's own renders of it took 150–210 ms in 29
+ * commits, the queries by accessible name 0.4–0.5 s, and user-event's pause
+ * between actions (setTimeout, `delay: 0`) ≈ 0.7 s. So: no pause between
+ * actions — `delay: null`, the same events in the same order — and room for a
+ * loaded machine.
  */
+jest.setTimeout(15_000);
+
 const mockPush = jest.fn();
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockPush }),
@@ -53,7 +65,8 @@ beforeEach(() => {
 });
 
 function renderHero() {
-  const user = userEvent.setup();
+  // No setTimeout between the simulated events (the file header: the time).
+  const user = userEvent.setup({ delay: null });
   render(<HeroSearch cities={CITIES} categories={CATEGORIES} cuisines={CUISINES} />);
   return user;
 }

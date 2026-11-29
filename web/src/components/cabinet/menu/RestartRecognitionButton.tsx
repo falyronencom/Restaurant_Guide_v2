@@ -20,10 +20,12 @@ import type { RetryOcrResult } from '@/lib/partner/results';
 
 /*
  * «Перезапустить распознавание» of the «Меню» section, behind the window T1:
- * the restart reads every menu file again, and what the partner corrected goes
- * back to the recognised (backend replaceForMedia keeps only the moderator's
- * «Скрыть»). The answer goes to the section — it shows the result and reads
- * the menu again.
+ * the restart reads again only the menu files never recognised (backend
+ * partnerMenuItemService.retryOcr, thread Н8, from 23.11.2026); the
+ * recognised files and the partner's corrections in them are not touched. The
+ * section offers it only while such a file is there (MenuSection canRestart).
+ * The answer goes to the section — it shows the result and reads the menu
+ * again.
  */
 export function RestartRecognitionButton({
   establishmentId,

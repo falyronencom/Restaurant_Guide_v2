@@ -98,9 +98,10 @@ const CODE_RU: Record<string, string> = {
   // session may be alive, so not «Сессия истекла».
   SESSION_REFRESH_UNAVAILABLE: 'Сервер временно недоступен. Попробуйте ещё раз.',
   NETWORK: 'Сеть недоступна. Попробуйте позже.',
-  // The card's menu (part 1 of «Кабинет партнёра на сайте», 23.11.2026; the
-  // texts await the Coordinator's word with the rest of lib/partner/
-  // cabinet-texts.ts). The server's texts of these codes are English.
+  // The card's menu (part 1 of «Кабинет партнёра на сайте», 23.11.2026). The
+  // server's texts of these codes were English until thread Н8 (PR #228)
+  // made them Russian; a Russian text of the server is read first
+  // (refusalMessage), these are for a refusal that comes without one.
   // T4 — a restart of a card without menu files (backend retryOcr).
   NO_PDF_MENUS: NO_MENU_FILES,
   // T7б — the line is gone: replaced by a re-read, hidden by the moderator,
@@ -113,9 +114,19 @@ const CODE_RU: Record<string, string> = {
   INVALID_FORMAT: 'Не удалось выполнить действие. Обновите страницу и попробуйте ещё раз.',
   // Every queuing of a restart failed — the server's own Russian text, the same words.
   OCR_RESTART_FAILED: 'Не удалось запустить распознавание. Попробуйте позже.',
+  // A restart with every menu file recognised (409, thread Н8, part Б): the
+  // section offers no restart then, so this comes from a stale screen. The
+  // server's own Russian text (backend partnerSectionRefusals.js
+  // nothingToRecognize, approved by the Coordinator 23.11.2026, 21:02:03Z) —
+  // it names no section of the screen — the same words.
+  NOTHING_TO_RECOGNIZE:
+    'Все файлы меню уже распознаны. Чтобы распознать файл заново, удалите его и загрузите ещё раз.',
   // The same-origin guard of the cabinet's Route Handlers (lib/partner/same-origin.ts).
   CSRF: 'Не удалось выполнить действие. Обновите страницу и попробуйте ещё раз.',
-  // The menu line's edit with a body over its bound — a hand-made request only.
+  // A body over its route's bound (lib/partner/request-body.ts): the menu
+  // line's edit, the card form's save and create — a hand-made request, or a
+  // paste of over 256 KB into a form field without a length cap (the street,
+  // the e-mail), which the server would refuse anyway.
   PAYLOAD_TOO_LARGE: 'Не удалось выполнить действие. Обновите страницу и попробуйте ещё раз.',
 };
 

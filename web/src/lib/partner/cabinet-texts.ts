@@ -9,6 +9,10 @@
  *     (23.11.2026, 18:27:22Z, in the window of the thread's Trunk
  *     local_91714511, turn 258d3ec6), T7's line under a mark in the words
  *     «могут видеть»;
+ *   - T1's body after the server's rule of thread Н8 (a restart reads only
+ *     the menu files never recognised; PR #228, 23.11.2026) — approved by the
+ *     Coordinator 29.11.2026, 12:39:57Z, in the window of part Б
+ *     local_080b8db8, turn d3933a39: «Да, Т1»;
  *   - the recognition states are the app's texts, already approved by the
  *     Coordinator (mobile partner_menu_screen.dart), with the site's section
  *     name «Фотографии и меню» for the app's «Медиа» and without «внизу
@@ -138,8 +142,11 @@ export const RESTART_TEXTS = {
   button: 'Перезапустить распознавание',
   busy: 'Запуск…',
   title: 'Перезапустить распознавание?',
+  // The server reads again only the files never recognised (backend
+  // partnerMenuItemService.retryOcr): the recognised files' dishes and the
+  // partner's corrections in them are not touched.
   body:
-    'Меню будет распознано заново по всем файлам. Названия, цены и разделы, которые вы исправили, вернутся к распознанным. Перезапустить можно 5 раз в сутки.',
+    'Заново распознаются только файлы, которые не распознались. Уже распознанные позиции и ваши исправления останутся. Перезапустить можно 5 раз в сутки.',
   cancel: 'Отмена',
   confirm: 'Перезапустить',
   started: (queued: number, total: number) => `Распознавание запущено (${queued} из ${total})`,

@@ -239,13 +239,13 @@ describe('happy path — handlers forward to operations and return the envelope'
       user: null,
     });
     const payload = { name: 'Кафе' };
-    const res = await createPost(makeRequest(SAME, payload));
+    const res = await createPost(makeRequest(SIGNED, payload));
     expect(await res.json()).toEqual({ ok: true, id: 'e1', user: null });
     expect(createEstablishmentAction).toHaveBeenCalledWith(payload);
   });
 
   it('create returns 400 on a malformed body without calling the operation', async () => {
-    const res = await createPost(makeRequest(SAME)); // no body → json() throws
+    const res = await createPost(makeRequest(SIGNED, '{"name": "Кафе"'));
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ ok: false, code: 'BAD_REQUEST' });
     expect(createEstablishmentAction).not.toHaveBeenCalled();
@@ -257,7 +257,7 @@ describe('happy path — handlers forward to operations and return the envelope'
       status: 'draft',
     });
     const payload = { name: 'X' };
-    const res = await updatePost(makeRequest(SAME, payload), ctx('e9'));
+    const res = await updatePost(makeRequest(SIGNED, payload), ctx('e9'));
     expect(await res.json()).toEqual({ ok: true, status: 'draft' });
     expect(updateEstablishmentAction).toHaveBeenCalledWith('e9', payload, null, { drop: true });
   });
@@ -300,16 +300,16 @@ describe('happy path — handlers forward to operations and return the envelope'
     (updateEstablishmentAction as jest.Mock).mockResolvedValue({ ok: true, status: 'active' });
     const payload = { name: 'X' };
     const url = `http://localhost:3000/api/partner/establishments/e9/update?prevCity=${encodeURIComponent('Минск')}&prevCategory=${encodeURIComponent('Кафе')}`;
-    await updatePost(makeRequest(SAME, payload, url), ctx('e9'));
+    await updatePost(makeRequest(SIGNED, payload, url), ctx('e9'));
     expect(updateEstablishmentAction).toHaveBeenCalledWith('e9', payload, { city: 'Минск', category: 'Кафе' }, { drop: true });
   });
 
   it('update with drop=0 (the form sent nothing new) passes «no drop» on; any other value drops', async () => {
     (updateEstablishmentAction as jest.Mock).mockResolvedValue({ ok: true, status: 'active' });
     const payload = { name: 'X' };
-    await updatePost(makeRequest(SAME, payload, 'http://localhost:3000/api/partner/establishments/e9/update?drop=0'), ctx('e9'));
+    await updatePost(makeRequest(SIGNED, payload, 'http://localhost:3000/api/partner/establishments/e9/update?drop=0'), ctx('e9'));
     expect(updateEstablishmentAction).toHaveBeenLastCalledWith('e9', payload, null, { drop: false });
-    await updatePost(makeRequest(SAME, payload, 'http://localhost:3000/api/partner/establishments/e9/update?drop=no'), ctx('e9'));
+    await updatePost(makeRequest(SIGNED, payload, 'http://localhost:3000/api/partner/establishments/e9/update?drop=no'), ctx('e9'));
     expect(updateEstablishmentAction).toHaveBeenLastCalledWith('e9', payload, null, { drop: true });
   });
 
@@ -445,6 +445,22 @@ describe('happy path — handlers forward to operations and return the envelope'
       expect(pulled).toBeGreaterThan(0);
     });
 
+    it('a body that breaks off as it is read: 400 BAD_REQUEST, nothing sent (part Б — not the handler\'s 500)', async () => {
+      const request = {
+        headers: { get: (k: string) => (SIGNED as Record<string, string>)[k.toLowerCase()] ?? null },
+        body: new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.error(new Error('the connection is gone'));
+          },
+        }),
+        text: jest.fn(),
+      } as unknown as Request;
+      const res = await menuItemUpdatePost(request, itemCtx('i9'));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ ok: false, code: 'BAD_REQUEST' });
+      expect(updateMenuItemAction).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['a name of 256 characters', { item_name: 'ж'.repeat(256) }],
       ['a name of spaces only', { item_name: '   ' }],
@@ -472,5 +488,146 @@ describe('happy path — handlers forward to operations and return the envelope'
         category_raw: 'с'.repeat(100),
       });
     });
+  });
+});
+
+/*
+ * The card form's save and create read their body only after the session
+ * cookie is seen, and no further than 256 KB (part Б of «Кабинет партнёра на
+ * сайте», finding 4 of part 1 — as the menu line's edit does; the bound —
+ * lib/partner/request-body.ts MAX_CARD_FORM_BODY_BYTES, its measure —
+ * partner-form-body-bound.test.ts).
+ */
+describe('the card form\'s save and create, before and around their body (part Б, finding 4)', () => {
+  const BOUND = 256 * 1024;
+  type Post = (request: Request) => Promise<Response>;
+  const routes: Array<[string, Post, jest.Mock]> = [
+    ['save', (request) => updatePost(request, ctx('e9')), updateEstablishmentAction as jest.Mock],
+    ['create', (request) => createPost(request), createEstablishmentAction as jest.Mock],
+  ];
+
+  /** A request whose body records whether it was read. */
+  function watched(headers: Record<string, string>, text: string) {
+    const read = jest.fn(async () => text);
+    const json = jest.fn(async () => JSON.parse(text));
+    const request = {
+      headers: { get: (k: string) => headers[k.toLowerCase()] ?? null },
+      json,
+      text: read,
+      body: null,
+    } as unknown as Request;
+    return { request, read, json };
+  }
+
+  /** A body streamed without a length; `pulled()` — the bytes the route took from it. */
+  function streamed(body: ReadableStream<Uint8Array>) {
+    let pulled = 0;
+    const counting = body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          pulled += chunk.byteLength;
+          controller.enqueue(chunk);
+        },
+      }),
+    );
+    const request = {
+      headers: { get: (k: string) => (SIGNED as Record<string, string>)[k.toLowerCase()] ?? null },
+      body: counting,
+      text: jest.fn(),
+      json: jest.fn(),
+    } as unknown as Request;
+    return { request, pulled: () => pulled };
+  }
+
+  /** A JSON body of exactly `bytes` bytes (ASCII). */
+  const bodyOf = (bytes: number) => `{"description":"${'x'.repeat(bytes - '{"description":""}'.length)}"}`;
+
+  it.each(routes)('the %s without a session cookie: 401 NO_SESSION, the body not read, nothing sent', async (_kind, post, operation) => {
+    for (const cookie of [undefined, 'other=1', 'rg_at=; rg_rt=', 'xrg_at=token']) {
+      const { request, read, json } = watched(cookie ? { ...SAME, cookie } : SAME, JSON.stringify({ name: 'Кафе' }));
+      const res = await post(request);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ ok: false, code: 'NO_SESSION' });
+      expect(read).not.toHaveBeenCalled();
+      expect(json).not.toHaveBeenCalled();
+    }
+    expect(operation).not.toHaveBeenCalled();
+  });
+
+  it.each(routes)('the %s with a refresh cookie alone: the body is read and sent', async (_kind, post, operation) => {
+    operation.mockResolvedValue({ ok: true });
+    const { request } = watched({ ...SAME, cookie: 'rg_rt=refresh-token' }, JSON.stringify({ name: 'Кафе' }));
+    await post(request);
+    expect(operation.mock.calls[0]).toContainEqual({ name: 'Кафе' });
+  });
+
+  it.each(routes)('the %s with a Content-Length over 256 KB: 413, the body not read; at 256 KB it is read', async (_kind, post, operation) => {
+    const { request, read, json } = watched({ ...SIGNED, 'content-length': String(BOUND + 1) }, '{}');
+    const res = await post(request);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ ok: false, code: 'PAYLOAD_TOO_LARGE' });
+    expect(read).not.toHaveBeenCalled();
+    expect(json).not.toHaveBeenCalled();
+    expect(operation).not.toHaveBeenCalled();
+
+    operation.mockResolvedValue({ ok: true });
+    const fits = watched({ ...SIGNED, 'content-length': String(BOUND) }, bodyOf(BOUND));
+    await post(fits.request);
+    expect(operation).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(routes)('the %s streamed without a length: one byte over 256 KB → 413; 256 KB exactly is read whole and sent', async (_kind, post, operation) => {
+    const over = streamed(new Response(bodyOf(BOUND + 1)).body!);
+    const res = await post(over.request);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ ok: false, code: 'PAYLOAD_TOO_LARGE' });
+    expect(operation).not.toHaveBeenCalled();
+
+    operation.mockResolvedValue({ ok: true });
+    const text = bodyOf(BOUND);
+    const fits = streamed(new Response(text).body!);
+    await post(fits.request);
+    expect(fits.pulled()).toBe(BOUND);
+    expect(operation.mock.calls[0]).toContainEqual(JSON.parse(text));
+  });
+
+  it.each(routes)('the %s fed a body that does not end: refused once past 256 KB, the rest not read', async (_kind, post, operation) => {
+    // 64 KB at a time, up to 64 MB: reading it all before counting would
+    // pull far more than the bound (Phase 3.5, regular LOW-3).
+    const CHUNK = 64 * 1024;
+    let chunks = 0;
+    const endless = streamed(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          chunks += 1;
+          if (chunks > 1024) controller.close();
+          else controller.enqueue(new Uint8Array(CHUNK).fill(0x20));
+        },
+      }),
+    );
+    const res = await post(endless.request);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ ok: false, code: 'PAYLOAD_TOO_LARGE' });
+    // The bound and the chunk that crossed it, and one the pipe may have pulled ahead.
+    expect(endless.pulled()).toBeLessThanOrEqual(BOUND + 2 * CHUNK);
+    expect(operation).not.toHaveBeenCalled();
+  });
+
+  it.each(routes)('the %s with a body that is not JSON, or one that breaks off as it is read: 400 BAD_REQUEST, nothing sent', async (_kind, post, operation) => {
+    const bad = await post(makeRequest(SIGNED, '{"name": "Кафе"'));
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ ok: false, code: 'BAD_REQUEST' });
+
+    const broken = streamed(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new Error('the connection is gone'));
+        },
+      }),
+    );
+    const res = await post(broken.request);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, code: 'BAD_REQUEST' });
+    expect(operation).not.toHaveBeenCalled();
   });
 });

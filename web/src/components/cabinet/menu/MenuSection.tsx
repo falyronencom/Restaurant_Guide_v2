@@ -34,8 +34,9 @@ import { RestartRecognitionButton } from './RestartRecognitionButton';
  * The card's «Меню» section (part 1 of «Кабинет партнёра на сайте», directive
  * 1.2–1.4): the recognised dishes by section with their prices, the state of
  * the recognition, the marks «Требует внимания» with their reasons, the edit
- * of a line, «Перезапустить распознавание». Adding or removing a dish is not
- * offered — as in the app.
+ * of a line, «Перезапустить распознавание» — while some menu file is not
+ * recognised (part Б). Adding or removing a dish is not offered — as in the
+ * app.
  *
  * After an edit the line from the server's answer takes its place at once, and
  * the menu is read again: the server changes the line's copies in the other
@@ -52,6 +53,8 @@ const POLL_MS = 30_000;
 const POLL_LIMIT_MS = 60 * 60_000;
 /** Background readings that failed in a row before the screen says it may be stale. */
 const STALE_AFTER_FAILURES = 2;
+/** Refusals of the restart that say the shown state is out of date (backend retryOcr). */
+const STATE_WAS_STALE = new Set(['NOTHING_TO_RECOGNIZE', 'NO_PDF_MENUS']);
 
 type Loaded = { menu: PartnerMenu; emailUnconfirmed: boolean };
 
@@ -189,6 +192,10 @@ export function MenuSection({ id }: { id: string }) {
         text: refusalMessage(r),
         emailHint: r.limit === 'ocr_allowance' && r.emailUnconfirmed === true,
       });
+      // The screen said a file waited, the server found none (recognised in
+      // the meantime, or the files removed in another tab): the menu is read
+      // again, and the restart goes away with the old state.
+      if (STATE_WAS_STALE.has(r.code)) void load({ silent: true });
     },
     [load],
   );
@@ -223,10 +230,16 @@ export function MenuSection({ id }: { id: string }) {
   const recognition = state.data.menu.recognition;
   const hasHidden = state.data.menu.hasHiddenItems === true;
   const empty = items.length === 0;
-  // «Позиции не показываются»: the file was read and every line is hidden —
-  // a restart would read the same lines and spend a restart (the app's rule).
+  // «Позиции не показываются»: the file was read and every line is hidden.
   const hiddenState = empty && recognition?.status === 'done' && hasHidden;
-  const canRestart = recognition?.status !== 'none' && !hiddenState;
+  // The restart reads only the menu files never recognised (backend
+  // partnerMenuItemService.retryOcr, thread Н8): it is offered only when the
+  // state says there is one — «не удалось» or «не запущено» (the card's state
+  // is the worst of its files', recognitionState). On a recognised menu — its
+  // «Позиции не показываются» and «Позиций не нашлось» too — the server would
+  // refuse (409 NOTHING_TO_RECOGNIZE); while a file is read, or with the state
+  // unknown, there is nothing the screen could tell to restart.
+  const canRestart = recognition?.status === 'failed' || recognition?.status === 'not_started';
   const stale = failures >= STALE_AFTER_FAILURES || pollExpired || recognition === null;
 
   return (

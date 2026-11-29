@@ -67,15 +67,16 @@ export async function POST(
     return NextResponse.json({ ok: false, code: 'NO_SESSION' }, { status: 401 });
   }
 
-  const text = await readBodyText(request, MAX_BODY_BYTES);
-  if (text === null) {
-    return NextResponse.json({ ok: false, code: 'PAYLOAD_TOO_LARGE' }, { status: 413 });
-  }
-
   let changes: MenuItemChanges | null;
   try {
+    const text = await readBodyText(request, MAX_BODY_BYTES);
+    if (text === null) {
+      return NextResponse.json({ ok: false, code: 'PAYLOAD_TOO_LARGE' }, { status: 413 });
+    }
     changes = changesOf(JSON.parse(text));
   } catch {
+    // Not JSON — or a body that broke off as it was read (part Б: 400, as the
+    // card form's save and create answer it, rather than the handler's 500).
     changes = null;
   }
   if (!changes) {
