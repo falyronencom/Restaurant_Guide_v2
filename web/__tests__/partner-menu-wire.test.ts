@@ -102,6 +102,29 @@ describe('serverFetch — the whole success body with `envelope`', () => {
       errorCode: 'FORBIDDEN',
     });
   });
+
+  it('the restart with every file recognised: the errorHandler\'s 409 body — its text at the top level — reaches the refusal (part Б)', async () => {
+    const { serverFetch } = jest.requireActual('@/lib/api/client') as typeof import('@/lib/api/client');
+    // backend middleware/errorHandler.js sanitizedResponse for the AppError of
+    // partnerMenuItemService.retryOcr (409 NOTHING_TO_RECOGNIZE).
+    const text = 'Все файлы меню уже распознаны. Чтобы распознать файл заново, удалите его и загрузите ещё раз.';
+    global.fetch = jest.fn().mockResolvedValue({
+      status: 409,
+      json: () =>
+        Promise.resolve({
+          success: false,
+          message: text,
+          error: { code: 'NOTHING_TO_RECOGNIZE' },
+          timestamp: '2026-11-29T12:00:00.000Z',
+        }),
+    }) as unknown as typeof fetch;
+
+    await expect(serverFetch('/api/v1/partner/establishments/e1/retry-ocr', { method: 'POST' })).rejects.toMatchObject({
+      statusCode: 409,
+      errorCode: 'NOTHING_TO_RECOGNIZE',
+      message: text,
+    });
+  });
 });
 
 describe('authedFetch passes `envelope` to the transport', () => {

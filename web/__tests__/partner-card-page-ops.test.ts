@@ -408,6 +408,15 @@ describe('the restart\'s refusals (T2, T3) and the e-mail (T5)', () => {
     (retryOcr as jest.Mock).mockResolvedValue({ enqueuedJobs: 2, totalPdfs: 3 });
     await expect(retryOcrAction('e1')).resolves.toEqual({ ok: true, enqueuedJobs: 2, totalPdfs: 3 });
   });
+
+  it('every menu file recognised (409 NOTHING_TO_RECOGNIZE, part Б) → the server\'s text as it came, no e-mail asked', async () => {
+    const text = 'Все файлы меню уже распознаны. Чтобы распознать файл заново, удалите его и загрузите ещё раз.';
+    (retryOcr as jest.Mock).mockRejectedValue(new ApiError(409, text, 'NOTHING_TO_RECOGNIZE'));
+    const r = await retryOcrAction('e1');
+    expect(r).toEqual({ ok: false, code: 'NOTHING_TO_RECOGNIZE', message: text });
+    expect(refusalMessage(r as never)).toBe(text);
+    expect(meMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('the menu\'s load — the e-mail asked only when it matters (T5)', () => {

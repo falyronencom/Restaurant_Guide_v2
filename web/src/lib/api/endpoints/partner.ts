@@ -113,13 +113,14 @@ export async function resumeEstablishment(
 }
 
 /**
- * Read the card's menu again from every menu file — POST /:id/retry-ocr
- * (backend partnerMenuItemService.retryOcr). Saving the card queues the
- * recognition of new menu files by itself (backend establishmentService,
- * media sync); this is the partner's «Перезапустить распознавание»: every
- * file, the recognised ones too. 202 `data: { enqueuedJobs, totalPdfs }` —
- * `totalPdfs` counts the menu files of every kind (the name predates menu
- * photos).
+ * Read again the card's menu files never recognised — POST /:id/retry-ocr
+ * (backend partnerMenuItemService.retryOcr; from thread Н8, 23.11.2026, the
+ * recognised files are left alone). Saving the card queues the recognition
+ * of new menu files by itself (backend establishmentService, media sync);
+ * this is the partner's «Перезапустить распознавание». 202 `data:
+ * { enqueuedJobs, totalPdfs }` — `totalPdfs` counts the files this restart
+ * tried to queue, menu files of every kind (the name predates menu photos);
+ * every file recognised — 409 NOTHING_TO_RECOGNIZE with the partner's text.
  */
 export async function retryOcr(id: string): Promise<{ enqueuedJobs: number; totalPdfs: number }> {
   const data = await authedFetch<{ enqueuedJobs?: unknown; totalPdfs?: unknown }>(

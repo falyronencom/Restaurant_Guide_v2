@@ -44,6 +44,10 @@ const line = (over: Partial<PartnerMenuItem>): PartnerMenuItem => ({
 });
 
 const DONE: MenuRecognition = { status: 'done', reason: null, cause: null };
+// Some menu file never recognised: the only states with a restart (part Б).
+const FAILED: MenuRecognition = { status: 'failed', reason: null, cause: 'service_failure' };
+const NOT_STARTED: MenuRecognition = { status: 'not_started', reason: null, cause: null };
+const PROCESSING: MenuRecognition = { status: 'processing', reason: null, cause: null };
 
 function menu(
   items: PartnerMenuItem[],
@@ -262,6 +266,39 @@ describe('the states', () => {
   });
 });
 
+describe('the restart is offered only while a menu file is not recognised (part Б, thread Н8)', () => {
+  const RESTART = { name: /Перезапустить распознавание/ };
+
+  it.each([
+    ['«не удалось», over a list — «Часть меню не распознана»', [line({})], FAILED, 'Часть меню не распознана'],
+    ['«не удалось», nothing recognised', [], FAILED, 'Не удалось распознать меню'],
+    ['«не запущено», over a list', [line({})], NOT_STARTED, 'Распознавание не запущено'],
+    ['«не запущено», nothing recognised', [], NOT_STARTED, 'Распознавание не запущено'],
+  ])('%s: the button is there', async (_case, items, recognition, stateText) => {
+    loadMock.mockResolvedValue(menu(items, recognition));
+    render(<MenuSection id="e1" />);
+    await flush();
+
+    expect(screen.getByText(stateText)).toBeInTheDocument();
+    expect(screen.getByRole('button', RESTART)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['recognised, over a list', [line({})], DONE, 'Драники'],
+    ['recognised, no dish found — «Позиций не нашлось»', [], DONE, 'Позиций не нашлось'],
+    ['a file being read, over a list', [line({})], PROCESSING, /^Распознаём меню заново…/],
+    ['a file being read, nothing recognised yet', [], PROCESSING, 'Распознаём меню…'],
+    ['the state could not be read', [line({})], null, 'Не удалось обновить — на экране может быть не последнее состояние.'],
+  ])('%s: no button', async (_case, items, recognition, stateText) => {
+    loadMock.mockResolvedValue(menu(items, recognition));
+    render(<MenuSection id="e1" />);
+    await flush();
+
+    expect(screen.getByText(stateText)).toBeInTheDocument();
+    expect(screen.queryByRole('button', RESTART)).not.toBeInTheDocument();
+  });
+});
+
 describe('the restart', () => {
   async function openRestart() {
     fireEvent.click(screen.getByRole('button', { name: /Перезапустить распознавание/ }));
@@ -269,17 +306,21 @@ describe('the restart', () => {
     return screen.getByRole('dialog');
   }
 
-  it('behind the window T1; queued → «Распознавание запущено (N из M)» and the menu read again', async () => {
-    loadMock.mockResolvedValue(menu([line({})]));
-    retryMock.mockResolvedValue({ ok: true, enqueuedJobs: 2, totalPdfs: 3 });
+  it('behind the window T1 (the Coordinator\'s words of 29.11.2026); queued → «Распознавание запущено (N из M)» and the menu read again', async () => {
+    loadMock.mockResolvedValue(menu([line({})], FAILED));
+    retryMock.mockResolvedValue({ ok: true, enqueuedJobs: 1, totalPdfs: 1 });
     render(<MenuSection id="e1" />);
     await flush();
 
     const dialog = await openRestart();
-    expect(within(dialog).getByText('Перезапустить распознавание?')).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Перезапустить распознавание?' })).toBeInTheDocument();
     expect(
-      within(dialog).getByText(/Названия, цены и разделы, которые вы исправили, вернутся к распознанным\./),
+      within(dialog).getByText(
+        'Заново распознаются только файлы, которые не распознались. Уже распознанные позиции и ваши исправления останутся. Перезапустить можно 5 раз в сутки.',
+      ),
     ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/вернутся к распознанным/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Отмена' })).toBeInTheDocument();
     expect(retryMock).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Перезапустить' }));
@@ -287,12 +328,45 @@ describe('the restart', () => {
     await flush();
 
     expect(retryMock).toHaveBeenCalledWith('e1');
-    expect(screen.getByText('Распознавание запущено (2 из 3)')).toBeInTheDocument();
+    expect(screen.getByText('Распознавание запущено (1 из 1)')).toBeInTheDocument();
     expect(loadMock).toHaveBeenCalledTimes(2);
   });
 
-  it('the sixth of the day → T2 with its term', async () => {
-    loadMock.mockResolvedValue(menu([line({})]));
+  it.each([
+    [
+      'every file recognised meanwhile (409 NOTHING_TO_RECOGNIZE) → the server\'s text as it came',
+      {
+        ok: false,
+        code: 'NOTHING_TO_RECOGNIZE',
+        message: 'Все файлы меню уже распознаны. Чтобы распознать файл заново, удалите его и загрузите ещё раз.',
+      },
+      'Все файлы меню уже распознаны. Чтобы распознать файл заново, удалите его и загрузите ещё раз.',
+      menu([line({})], DONE),
+    ],
+    [
+      'the files removed meanwhile (NO_PDF_MENUS) → T4',
+      { ok: false, code: 'NO_PDF_MENUS', message: 'Сначала добавьте фото меню или PDF.' },
+      'Сначала добавьте фото меню или PDF в разделе «Фотографии и меню».',
+      menu([], { status: 'none', reason: null, cause: null }),
+    ],
+  ])('%s; the menu is read again and the restart goes away with the old state', async (_case, refusal, text, after) => {
+    loadMock.mockResolvedValueOnce(menu([line({})], FAILED)).mockResolvedValueOnce(after);
+    retryMock.mockResolvedValue(refusal);
+    render(<MenuSection id="e1" />);
+    await flush();
+
+    const dialog = await openRestart();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Перезапустить' }));
+    await flush();
+    await flush();
+
+    expect(screen.getByRole('alert')).toHaveTextContent(text);
+    expect(loadMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: /Перезапустить распознавание/ })).not.toBeInTheDocument();
+  });
+
+  it('the sixth of the day → T2 with its term; the state is not read again for it', async () => {
+    loadMock.mockResolvedValue(menu([line({})], NOT_STARTED));
     retryMock.mockResolvedValue({
       ok: false,
       code: 'RATE_LIMIT_EXCEEDED',
@@ -310,10 +384,11 @@ describe('the restart', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Перезапустить распознавание можно 5 раз в сутки. Следующий раз — через 3 ч 5 мин.',
     );
+    expect(loadMock).toHaveBeenCalledTimes(1);
   });
 
   it('the day\'s share spent, the e-mail unconfirmed → T3 and T5', async () => {
-    loadMock.mockResolvedValue(menu([line({})]));
+    loadMock.mockResolvedValue(menu([line({})], FAILED));
     retryMock.mockResolvedValue({
       ok: false,
       code: 'RATE_LIMIT_EXCEEDED',

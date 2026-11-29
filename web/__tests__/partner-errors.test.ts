@@ -49,9 +49,11 @@ const CABINET_CODES = [
   'NO_SESSION',
   'SESSION_REFRESH_UNAVAILABLE',
   // Part 1 of «Кабинет партнёра на сайте» (23.11.2026): the card's menu, its
-  // restart and the pause. The server's texts of the menu codes are English
-  // (backend partnerMenuItemService), so each needs the site's own.
+  // restart and the pause. The server's texts of the menu codes were English
+  // until thread Н8 (PR #228); a refusal without a Russian text still needs
+  // the site's own.
   'NO_PDF_MENUS', // retryOcr: no menu files
+  'NOTHING_TO_RECOGNIZE', // retryOcr: every menu file recognised (409, thread Н8 — part Б)
   'MENU_ITEM_NOT_FOUND', // updateMenuItem: gone, hidden by the moderator, or not the partner's
   'INVALID_PRICE', // updateMenuItem
   'NO_FIELDS_TO_UPDATE', // updateMenuItem
@@ -102,5 +104,19 @@ describe('T4 and T7б are the site\'s own words, a Russian text of the server no
     expect(
       refusalMessage({ code: 'INVALID_STATUS_TRANSITION', message: 'Приостановить можно только опубликованное заведение.' }),
     ).toBe('Приостановить можно только опубликованное заведение.');
+  });
+});
+
+describe('NOTHING_TO_RECOGNIZE — the server\'s text, approved by the Coordinator 23.11.2026, 21:02:03Z (part Б)', () => {
+  // backend constants/partnerSectionRefusals.js MENU_RECOGNITION_REFUSALS.nothingToRecognize
+  const SERVER_TEXT =
+    'Все файлы меню уже распознаны. Чтобы распознать файл заново, удалите его и загрузите ещё раз.';
+
+  it('the partner reads the server\'s text as it came', () => {
+    expect(refusalMessage({ code: 'NOTHING_TO_RECOGNIZE', message: SERVER_TEXT })).toBe(SERVER_TEXT);
+  });
+
+  it('a refusal that came without it reads the same words', () => {
+    expect(refusalMessage({ code: 'NOTHING_TO_RECOGNIZE' })).toBe(SERVER_TEXT);
   });
 });
