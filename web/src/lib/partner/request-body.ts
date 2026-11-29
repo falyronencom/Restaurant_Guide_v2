@@ -10,6 +10,21 @@ import { COOKIE_ACCESS, COOKIE_REFRESH } from '@/lib/auth/session';
  * the one instance of the site could be made to buffer bodies without bound.
  */
 
+/**
+ * The bound of the card form's body — the save (PUT) and the create (part Б of
+ * «Кабинет партнёра на сайте», finding 4 of part 1: both routes read the body
+ * whole before anything said a session was there, and without a bound). The
+ * largest body the real form can build (measured 29.11.2026 by the form's own
+ * serializers and the client's JSON.stringify — partner-form-body-bound.test.ts):
+ * every media slot taken, every text at the length the server takes, written in
+ * the costliest characters JSON makes, each link 512 bytes — 58 202 bytes for a
+ * create, 52 962 for a save; with the texts in Russian at the same lengths and
+ * links as an upload gives them (≈ 155 bytes) — 19 096 and 17 304. Room ×4.5
+ * over the costliest: 256 KB. The API takes up to 10 MB (backend
+ * errorHandler.js BODY_LIMIT_MB).
+ */
+export const MAX_CARD_FORM_BODY_BYTES = 256 * 1024;
+
 /** The request carries a session cookie the API could take (the access token, or the refresh one). */
 export function hasSessionCookie(request: Request): boolean {
   const header = request.headers.get('cookie');

@@ -123,7 +123,8 @@ const CODE_RU: Record<string, string> = {
     'Все файлы меню уже распознаны. Чтобы распознать файл заново, удалите его и загрузите ещё раз.',
   // The same-origin guard of the cabinet's Route Handlers (lib/partner/same-origin.ts).
   CSRF: 'Не удалось выполнить действие. Обновите страницу и попробуйте ещё раз.',
-  // The menu line's edit with a body over its bound — a hand-made request only.
+  // A body over its route's bound (lib/partner/request-body.ts): the menu
+  // line's edit, the card form's save and create — a hand-made request only.
   PAYLOAD_TOO_LARGE: 'Не удалось выполнить действие. Обновите страницу и попробуйте ещё раз.',
 };
 
