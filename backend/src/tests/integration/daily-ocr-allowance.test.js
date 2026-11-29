@@ -46,6 +46,7 @@ process.env.RATE_LIMIT_WINDOW_AUTHENTICATED = '60';
 const { default: app } = await import('../../server.js');
 const { dailyOcrCeilingKey, dailyOcrJobKey, dailyOcrPagesKey } = await import('../../services/ocrAllowance.js');
 const adminService = await import('../../services/adminService.js');
+const partnerMenuItemService = await import('../../services/partnerMenuItemService.js');
 
 const REFUSAL_LOG = 'Daily recognition allowance spent: job not queued';
 const PAGES_LOG = 'Recognition pages of the day spent: job not queued';
@@ -470,7 +471,7 @@ describe('перезапуск (POST /partner/establishments/:id/retry-ocr)', ()
     expect(await counter(partner)).toBe(100);
   });
 
-  test('последнее место — файлу без блюд, а не перечитыванию распознанного (ревью по линзе, п. 5)', async () => {
+  test('последнее место — файлу без блюд; распознанный файл не ставится вовсе (ревью по линзе, п. 5; с 23.11.2026 — нитка Н8)', async () => {
     const partner = await newPartnerWithCard();
     // Распознанный файл — первым по порядку меню.
     const recognised = await insertMenuFile(partner, 'a');
@@ -483,12 +484,93 @@ describe('перезапуск (POST /partner/establishments/:id/retry-ocr)', ()
 
     const res = await retryOcr(partner).expect(202);
 
-    expect(res.body.data).toEqual({ enqueuedJobs: 1, totalPdfs: 2 });
+    // totalPdfs — файлы, которые перезапуск пытался поставить: распознанный
+    // не в счёт (решение Trunk нитки Н8, 23.11.2026; до того — «1 из 2»).
+    expect(res.body.data).toEqual({ enqueuedJobs: 1, totalPdfs: 1 });
     const pending = await query(
       "SELECT media_id FROM ocr_jobs WHERE establishment_id = $1 AND status = 'pending'",
       [partner.establishmentId],
     );
     expect(pending.rows).toEqual([{ media_id: waiting }]);
+  });
+
+  // С 23.11.2026 (нитка Н8): перезапуск читает заново только файлы, ни разу
+  // не распознанные. Если таких нет — отказ 409, и перезапуска дня он не
+  // тратит: кнопка в приложении видна и у распознанного меню. Настоящий
+  // перезапуск — по-прежнему один из пяти в сутки на учётку, не на карточку.
+  test('нечего распознавать — 409, перезапуск не потрачен; пять настоящих проходят, шестой — 429', async () => {
+    const partner = await newPartnerWithCard();
+    const recognised = await insertMenuFile(partner, 'a');
+    await query(
+      "INSERT INTO ocr_jobs (establishment_id, media_id, status) VALUES ($1, $2, 'done')",
+      [partner.establishmentId, recognised],
+    );
+    const otherCard = { ...partner, establishmentId: (await createTestEstablishment(partner.id)).id };
+    const waiting = await insertMenuFile(otherCard, 'b');
+
+    for (let i = 0; i < 2; i += 1) {
+      const refused = await retryOcr(partner);
+      expect(refused.status).toBe(409);
+      expect(refused.body.error.code).toBe('NOTHING_TO_RECOGNIZE');
+    }
+    expect(await restartsToday(partner)).toBe(0);
+
+    for (let i = 0; i < 5; i += 1) {
+      expectStatus(await retryOcr(otherCard), 202);
+    }
+    expect(await restartsToday(partner)).toBe(5);
+
+    const sixth = await retryOcr(otherCard);
+    expect(sixth.status).toBe(429);
+    expect(sixth.body.error.code).toBe('RATE_LIMIT_EXCEEDED');
+    expect(sixth.body.error.details).toMatchObject({ limit: 5 });
+    // Распознанный файл в очередь не вставал, второй встал один раз: следующие
+    // перезапуски нашли его задание в очереди.
+    expect(await jobsOf(partner.establishmentId)).toEqual([{ media_id: recognised }]);
+    expect(await jobsOf(otherCard.establishmentId)).toEqual([{ media_id: waiting }]);
+  });
+
+  // Нитка Н8, находка 1: поиск идущего задания и вставка нового были двумя
+  // запросами без замка — два почти одновременных нажатия «Перезапустить
+  // распознавание» ставили файл дважды: он читался два раза подряд, второе
+  // чтение заменяло блюда первого вместе с правками между ними, страницы дня
+  // уходили дважды. Мимо HTTP нарочно: два запроса supertest идут друг за
+  // другом и ничего не гоняют. Место дня каждый перезапуск резервирует до
+  // постановки — у проигравшего гонку оно остаётся потраченным (одно из ста;
+  // известный остаток, отчёт нитки).
+  test('два перезапуска в одно мгновение — файл поставлен один раз, оба ответа «1 из 1»', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const partner = await newPartnerWithCard();
+      const mediaId = await insertMenuFile(partner, `a${round}`);
+
+      const answers = await Promise.all([
+        partnerMenuItemService.retryOcr(partner.id, partner.establishmentId),
+        partnerMenuItemService.retryOcr(partner.id, partner.establishmentId),
+      ]);
+
+      expect(answers).toEqual([{ enqueuedJobs: 1, totalPdfs: 1 }, { enqueuedJobs: 1, totalPdfs: 1 }]);
+      expect(await jobsOf(partner.establishmentId)).toEqual([{ media_id: mediaId }]);
+    }
+  });
+
+  // С 24.11.2026 (нитка Н8, находка 5): отказ «нет файлов меню» — тот же
+  // случай «распознавать нечего» — перезапуска дня тоже не тратит.
+  test('нет файлов меню — 400 NO_PDF_MENUS, перезапуск не потрачен; с файлом настоящий перезапуск засчитан', async () => {
+    const partner = await newPartnerWithCard();
+
+    for (let i = 0; i < 2; i += 1) {
+      const refused = await retryOcr(partner);
+      expect(refused.status).toBe(400);
+      expect(refused.body.error.code).toBe('NO_PDF_MENUS');
+      expect(refused.body.message).toBe('Сначала добавьте фото меню или PDF.');
+    }
+    expect(await restartsToday(partner)).toBe(0);
+
+    const mediaId = await insertMenuFile(partner, 'a');
+    const queued = expectStatus(await retryOcr(partner), 202);
+    expect(queued.body.data).toEqual({ enqueuedJobs: 1, totalPdfs: 1 });
+    expect(await jobsOf(partner.establishmentId)).toEqual([{ media_id: mediaId }]);
+    expect(await restartsToday(partner)).toBe(1);
   });
 
   test('файл, чьё задание уже в очереди, места не тратит: на пределе — 202, счётчик прежний', async () => {
