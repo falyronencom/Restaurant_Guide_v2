@@ -445,6 +445,22 @@ describe('happy path — handlers forward to operations and return the envelope'
       expect(pulled).toBeGreaterThan(0);
     });
 
+    it('a body that breaks off as it is read: 400 BAD_REQUEST, nothing sent (part Б — not the handler\'s 500)', async () => {
+      const request = {
+        headers: { get: (k: string) => (SIGNED as Record<string, string>)[k.toLowerCase()] ?? null },
+        body: new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.error(new Error('the connection is gone'));
+          },
+        }),
+        text: jest.fn(),
+      } as unknown as Request;
+      const res = await menuItemUpdatePost(request, itemCtx('i9'));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ ok: false, code: 'BAD_REQUEST' });
+      expect(updateMenuItemAction).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['a name of 256 characters', { item_name: 'ж'.repeat(256) }],
       ['a name of spaces only', { item_name: '   ' }],
@@ -573,6 +589,28 @@ describe('the card form\'s save and create, before and around their body (part �
     await post(fits.request);
     expect(fits.pulled()).toBe(BOUND);
     expect(operation.mock.calls[0]).toContainEqual(JSON.parse(text));
+  });
+
+  it.each(routes)('the %s fed a body that does not end: refused once past 256 KB, the rest not read', async (_kind, post, operation) => {
+    // 64 KB at a time, up to 64 MB: reading it all before counting would
+    // pull far more than the bound (Phase 3.5, regular LOW-3).
+    const CHUNK = 64 * 1024;
+    let chunks = 0;
+    const endless = streamed(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          chunks += 1;
+          if (chunks > 1024) controller.close();
+          else controller.enqueue(new Uint8Array(CHUNK).fill(0x20));
+        },
+      }),
+    );
+    const res = await post(endless.request);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ ok: false, code: 'PAYLOAD_TOO_LARGE' });
+    // The bound and the chunk that crossed it, and one the pipe may have pulled ahead.
+    expect(endless.pulled()).toBeLessThanOrEqual(BOUND + 2 * CHUNK);
+    expect(operation).not.toHaveBeenCalled();
   });
 
   it.each(routes)('the %s with a body that is not JSON, or one that breaks off as it is read: 400 BAD_REQUEST, nothing sent', async (_kind, post, operation) => {

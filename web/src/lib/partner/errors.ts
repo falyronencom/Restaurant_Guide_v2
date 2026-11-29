@@ -124,7 +124,9 @@ const CODE_RU: Record<string, string> = {
   // The same-origin guard of the cabinet's Route Handlers (lib/partner/same-origin.ts).
   CSRF: 'Не удалось выполнить действие. Обновите страницу и попробуйте ещё раз.',
   // A body over its route's bound (lib/partner/request-body.ts): the menu
-  // line's edit, the card form's save and create — a hand-made request only.
+  // line's edit, the card form's save and create — a hand-made request, or a
+  // paste of over 256 KB into a form field without a length cap (the street,
+  // the e-mail), which the server would refuse anyway.
   PAYLOAD_TOO_LARGE: 'Не удалось выполнить действие. Обновите страницу и попробуйте ещё раз.',
 };
 

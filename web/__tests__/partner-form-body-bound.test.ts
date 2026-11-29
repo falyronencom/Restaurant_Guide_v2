@@ -17,8 +17,9 @@
  * control character, written «\u0001» — 6 bytes), each link 512 bytes (a link
  * an upload gives is ≈ 155:
  * https://res.cloudinary.com/<cloud>/image/upload/v<10 digits>/establishments/temp/<uuid>/<type>/<id>.<ext>).
- * A new field or a higher media cap that eats the room turns this red: the
- * bound is revisited then, rather than a partner's save refused.
+ * A new field of the form (its keys are pinned below) or a higher media cap
+ * that eats the room turns this red: the bound is revisited then, rather than
+ * a partner's save refused.
  */
 import {
   ATTRIBUTE_KEYS,
@@ -85,6 +86,29 @@ describe('the card form\'s body fits the routes\' bound with room (part Б, find
   const costliest = largestForm(String.fromCharCode(1), 512);
 
   it('the costliest form is what the server would take: every field is sent, at its length', () => {
+    // Every field of the form is measured: a new one fails here until
+    // largestForm gives it its largest value (Phase 3.5, regular LOW-4).
+    expect(Object.keys(emptyForm()).sort()).toEqual([
+      'attributes',
+      'building',
+      'categories',
+      'city',
+      'cuisines',
+      'description',
+      'email',
+      'interiorPhotos',
+      'latitude',
+      'longitude',
+      'menuPdfs',
+      'menuPhotos',
+      'name',
+      'phone',
+      'priceRange',
+      'primaryPhotoUrl',
+      'street',
+      'website',
+      'workingHours',
+    ]);
     const create = toCreatePayload(costliest);
     expect(create.name).toHaveLength(255);
     expect(create.description).toHaveLength(2000);

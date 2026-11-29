@@ -112,7 +112,9 @@ describe('NOTHING_TO_RECOGNIZE — the server\'s text, approved by the Coordinat
   const SERVER_TEXT =
     'Все файлы меню уже распознаны. Чтобы распознать файл заново, удалите его и загрузите ещё раз.';
 
-  it('the partner reads the server\'s text as it came', () => {
+  it('the partner reads the server\'s text as it came — a new wording of it too, not the site\'s copy', () => {
+    const reworded = 'Все файлы меню уже распознаны. Чтобы перечитать файл, удалите его и загрузите снова.';
+    expect(refusalMessage({ code: 'NOTHING_TO_RECOGNIZE', message: reworded })).toBe(reworded);
     expect(refusalMessage({ code: 'NOTHING_TO_RECOGNIZE', message: SERVER_TEXT })).toBe(SERVER_TEXT);
   });
 

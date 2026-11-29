@@ -308,7 +308,9 @@ describe('the restart', () => {
 
   it('behind the window T1 (the Coordinator\'s words of 29.11.2026); queued → «Распознавание запущено (N из M)» and the menu read again', async () => {
     loadMock.mockResolvedValue(menu([line({})], FAILED));
-    retryMock.mockResolvedValue({ ok: true, enqueuedJobs: 1, totalPdfs: 1 });
+    // Two files not recognised, the day's share queued one of them: «1 из 2»
+    // (two different numbers — their order on the screen is checked too).
+    retryMock.mockResolvedValue({ ok: true, enqueuedJobs: 1, totalPdfs: 2 });
     render(<MenuSection id="e1" />);
     await flush();
 
@@ -328,19 +330,21 @@ describe('the restart', () => {
     await flush();
 
     expect(retryMock).toHaveBeenCalledWith('e1');
-    expect(screen.getByText('Распознавание запущено (1 из 1)')).toBeInTheDocument();
+    expect(screen.getByText('Распознавание запущено (1 из 2)')).toBeInTheDocument();
     expect(loadMock).toHaveBeenCalledTimes(2);
   });
 
   it.each([
     [
+      // Not the approved words the site keeps as its fallback: the screen must
+      // show the server's text, whatever its wording.
       'every file recognised meanwhile (409 NOTHING_TO_RECOGNIZE) → the server\'s text as it came',
       {
         ok: false,
         code: 'NOTHING_TO_RECOGNIZE',
-        message: 'Все файлы меню уже распознаны. Чтобы распознать файл заново, удалите его и загрузите ещё раз.',
+        message: 'Все файлы меню уже распознаны. Чтобы перечитать файл, удалите его и загрузите снова.',
       },
-      'Все файлы меню уже распознаны. Чтобы распознать файл заново, удалите его и загрузите ещё раз.',
+      'Все файлы меню уже распознаны. Чтобы перечитать файл, удалите его и загрузите снова.',
       menu([line({})], DONE),
     ],
     [
