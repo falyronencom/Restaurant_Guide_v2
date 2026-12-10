@@ -97,6 +97,8 @@ const CODE_RU: Record<string, string> = {
   // authedFetch / the media proxy: the session refresh got no answer — the
   // session may be alive, so not «Сессия истекла».
   SESSION_REFRESH_UNAVAILABLE: 'Сервер временно недоступен. Попробуйте ещё раз.',
+  // A request that failed on its way — and one whose body was not all here
+  // in time (lib/partner/request-body.ts BODY_DEADLINE_MS).
   NETWORK: 'Сеть недоступна. Попробуйте позже.',
   // The card's menu (part 1 of «Кабинет партнёра на сайте», 23.11.2026). The
   // server's texts of these codes were English until thread Н8 (PR #228)

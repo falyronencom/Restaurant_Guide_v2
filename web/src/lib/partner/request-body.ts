@@ -3,11 +3,23 @@ import 'server-only';
 import { COOKIE_ACCESS, COOKIE_REFRESH } from '@/lib/auth/session';
 
 /*
- * What a partner Route Handler checks of a request before it reads the body
- * (Phase 4.5 of part 1 of «Кабинет партнёра на сайте», P2 3): the edit of a
- * menu line read its body whole before anything told it that a session was
- * there at all — outside a browser Origin is whatever the caller writes, and
- * the one instance of the site could be made to buffer bodies without bound.
+ * What a Route Handler checks of a request before it reads the body, and how
+ * it reads it: a session cookie is there, the body is no longer than the
+ * route's bound, all of it is here within BODY_DEADLINE_MS. The partner's
+ * card and menu line (Phase 4.5 of part 1 of «Кабинет партнёра на сайте»,
+ * P2 3; part Б, finding 4), the visitor's account (part Б's findings 1 and 3,
+ * 10.12.2026). Until then a body was read whole before anything told the
+ * handler that a session was there at all — outside a browser Origin is
+ * whatever the caller writes, and the one instance of the site could be made
+ * to buffer bodies without bound, each for as long as Node waits for a
+ * request.
+ *
+ * Of the refusals only the late one closes the connection: its sender is slow
+ * for certain, and would hold it for minutes yet (Node goes on taking the rest
+ * of a body off the wire — 314 s at a byte a second, measured on `next start`
+ * 10.12.2026). The others leave it open: the form of a partner whose session
+ * ran out may still be on its way, and a connection closed under it may take
+ * the answer along.
  */
 
 /**
@@ -25,8 +37,27 @@ import { COOKIE_ACCESS, COOKIE_REFRESH } from '@/lib/auth/session';
  */
 export const MAX_CARD_FORM_BODY_BYTES = 256 * 1024;
 
+/**
+ * The bound of the visitor's account calls (api/account): one short field
+ * each, the longest a name. 50 letters (backend utils/userName.js
+ * NAME_MAX_LENGTH) in the costliest JSON — every letter decomposed into four
+ * escaped characters, 24 bytes — are 1 211 bytes (account-body-guard.test.ts).
+ */
+export const MAX_ACCOUNT_BODY_BYTES = 4 * 1024;
+
+/**
+ * How long the whole of a body may take to arrive. The largest body the card
+ * form really sends (≈ 19 KB) needs 10 kbit/s for it; before, a slow sender
+ * was waited for until Node gave up on the request (300 s and up).
+ */
+export const BODY_DEADLINE_MS = 15_000;
+
+function refuse(code: string, status: number, headers?: Record<string, string>): Response {
+  return Response.json({ ok: false, code }, { status, headers });
+}
+
 /** The request carries a session cookie the API could take (the access token, or the refresh one). */
-export function hasSessionCookie(request: Request): boolean {
+function hasSessionCookie(request: Request): boolean {
   const header = request.headers.get('cookie');
   if (!header) return false;
   return header.split(';').some((part) => {
@@ -38,36 +69,73 @@ export function hasSessionCookie(request: Request): boolean {
 }
 
 /**
- * The body as text, read up to `maxBytes`; null — longer than that, by its
- * Content-Length or as it streams (a body sent without a length is read no
- * further than the bound).
+ * Returns a 401 Response when the request carries no session cookie, else
+ * null (pass): the API would refuse it anyway (session.ts authedFetch —
+ * NO_SESSION, the same code). Apply after assertSameOrigin, before reading
+ * the body.
  */
-export async function readBodyText(request: Request, maxBytes: number): Promise<string | null> {
-  const declared = Number(request.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > maxBytes) return null;
-  const stream = request.body;
-  if (!stream) {
-    const text = await request.text();
-    return new TextEncoder().encode(text).byteLength > maxBytes ? null : text;
-  }
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
+export function refuseWithoutSession(request: Request): Response | null {
+  return hasSessionCookie(request) ? null : refuse('NO_SESSION', 401);
+}
+
+/**
+ * The pieces of a body put together, or the 413 once they pass `maxBytes`;
+ * once it `isOver`, no more of them are taken. One buffer takes them as they
+ * come, with room for as much again: kept as pieces, a body sent in single
+ * bytes took 130 to 190 times its size (measured on `next start`, 11.12.2026).
+ */
+async function gather(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  maxBytes: number,
+  isOver: () => boolean,
+): Promise<string | Response> {
+  let body = new Uint8Array(0);
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > maxBytes) {
-      await reader.cancel().catch(() => {});
-      return null;
+    if (done || isOver()) break;
+    const end = size + value.byteLength;
+    if (end > maxBytes) return refuse('PAYLOAD_TOO_LARGE', 413);
+    if (end > body.byteLength) {
+      const roomier = new Uint8Array(Math.min(2 * end, maxBytes));
+      roomier.set(body);
+      body = roomier;
     }
-    chunks.push(value);
+    body.set(value, size);
+    size = end;
   }
-  const body = new Uint8Array(size);
-  let at = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, at);
-    at += chunk.byteLength;
+  return new TextDecoder().decode(body.subarray(0, size));
+}
+
+/**
+ * The body as text — or the refusal to answer with: 413 when it is longer
+ * than `maxBytes`, by its Content-Length or as it streams (whatever length
+ * it names, it is read no further than the bound); 400 when it is not all
+ * here by the deadline. The late one has the code of a connection that failed
+ * (NETWORK), which the islands have words for; not the status 408, on which a
+ * browser sends the request again by itself. Throws when the body breaks off.
+ */
+export async function readBodyText(request: Request, maxBytes: number): Promise<string | Response> {
+  if (Number(request.headers.get('content-length')) > maxBytes) return refuse('PAYLOAD_TOO_LARGE', 413);
+  const stream = request.body;
+  if (!stream) {
+    const text = await request.text();
+    return new TextEncoder().encode(text).byteLength > maxBytes ? refuse('PAYLOAD_TOO_LARGE', 413) : text;
   }
-  return new TextDecoder().decode(body);
+  // At the deadline nothing is asked of the stream, it is only waited for no
+  // longer. A cancel waits for its source, and a silent sender's answers only
+  // when the connection is gone; and an error thrown in a timer is caught by
+  // no one, with one process serving the whole site.
+  let over = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(resolve, BODY_DEADLINE_MS, null);
+  });
+  try {
+    const read = await Promise.race([gather(stream.getReader(), maxBytes, () => over), late]);
+    return read ?? refuse('NETWORK', 400, { Connection: 'close' });
+  } finally {
+    over = true;
+    clearTimeout(timer);
+  }
 }
