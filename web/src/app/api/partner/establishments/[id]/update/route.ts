@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 import type { UpdateEstablishmentPayload } from '@/lib/api/types';
 import { updateEstablishmentAction } from '@/lib/partner/operations';
-import { hasSessionCookie, MAX_CARD_FORM_BODY_BYTES, readBodyText } from '@/lib/partner/request-body';
+import { MAX_CARD_FORM_BODY_BYTES, readBodyText, refuseWithoutSession } from '@/lib/partner/request-body';
 import { assertSameOrigin, searchParamsOf } from '@/lib/partner/same-origin';
 
 /*
@@ -22,7 +22,8 @@ import { assertSameOrigin, searchParamsOf } from '@/lib/partner/same-origin';
  * Before the body is read (part Б of «Кабинет партнёра на сайте», finding 4
  * of part 1 — as the menu line's edit does): a request without a session
  * cookie is refused (the API would refuse it anyway), and a body over
- * MAX_CARD_FORM_BODY_BYTES is not read further than that.
+ * MAX_CARD_FORM_BODY_BYTES is not read further than that, nor longer than
+ * BODY_DEADLINE_MS.
  */
 
 export const runtime = 'nodejs';
@@ -32,20 +33,15 @@ export async function POST(
   request: Request,
   ctx: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  const blocked = assertSameOrigin(request);
+  const blocked = assertSameOrigin(request) ?? refuseWithoutSession(request);
   if (blocked) return blocked;
-  if (!hasSessionCookie(request)) {
-    return NextResponse.json({ ok: false, code: 'NO_SESSION' }, { status: 401 });
-  }
 
   const { id } = await ctx.params;
 
   let payload: UpdateEstablishmentPayload;
   try {
     const text = await readBodyText(request, MAX_CARD_FORM_BODY_BYTES);
-    if (text === null) {
-      return NextResponse.json({ ok: false, code: 'PAYLOAD_TOO_LARGE' }, { status: 413 });
-    }
+    if (typeof text !== 'string') return text;
     payload = JSON.parse(text) as UpdateEstablishmentPayload;
   } catch {
     return NextResponse.json({ ok: false, code: 'BAD_REQUEST' }, { status: 400 });

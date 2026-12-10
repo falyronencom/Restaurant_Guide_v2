@@ -631,3 +631,35 @@ describe('the card form\'s save and create, before and around their body (part �
     expect(operation).not.toHaveBeenCalled();
   });
 });
+
+/*
+ * The routes that read a body wait 15 s for the whole of it (finding 3 of
+ * part Б, 10.12.2026; lib/partner/request-body.ts, the deadline itself —
+ * request-body.test.ts). The partner on a connection this slow reads the
+ * words of a failed connection (NETWORK — partner-errors.test.ts).
+ */
+describe('a body that stalls on its way', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it.each<[string, (request: Request) => Promise<Response>, jest.Mock]>([
+    ['card form\'s save', (request) => updatePost(request, ctx('e9')), updateEstablishmentAction as jest.Mock],
+    ['card form\'s create', (request) => createPost(request), createEstablishmentAction as jest.Mock],
+    ['menu line\'s edit', (request) => menuItemUpdatePost(request, itemCtx('i9')), updateMenuItemAction as jest.Mock],
+  ])('the %s: refused at 15 s as a failed connection, nothing sent', async (_kind, post, operation) => {
+    jest.useFakeTimers();
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new TextEncoder().encode('{"name":')),
+    });
+    const init = { method: 'POST', headers: SIGNED, body, duplex: 'half' } as RequestInit;
+    const answers: Response[] = [];
+    void post(new Request('http://localhost:3000/api/partner', init)).then((res) => answers.push(res));
+
+    await jest.advanceTimersByTimeAsync(14_000);
+    expect(answers).toEqual([]);
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(answers).toHaveLength(1);
+    expect(answers[0].status).toBe(400);
+    expect(await answers[0].json()).toEqual({ ok: false, code: 'NETWORK' });
+    expect(operation).not.toHaveBeenCalled();
+  });
+});

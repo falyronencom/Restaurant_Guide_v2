@@ -55,8 +55,9 @@ function cappedString(value: unknown, cap: number): string | undefined {
 }
 
 /*
- * request.json() buffers the whole body BEFORE the field caps run, and this
- * is the one zero-cookie endpoint — so cap via Content-Length first. A
+ * request.json() buffers the whole body BEFORE the field caps run, and
+ * anyone may send one — a guest's browser reports its errors too, so there is
+ * no session cookie to ask for — so cap via Content-Length first. A
  * browser fetch with a string body always sends Content-Length (keepalive
  * even requires a known length); absent/non-numeric means a hand-rolled
  * chunked request — reject rather than buffer it. NB: Number(null) is 0,
