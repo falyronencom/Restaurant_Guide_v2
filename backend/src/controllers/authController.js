@@ -803,8 +803,9 @@ export async function oauthLogin(req, res, next) {
     // emailVerified as /auth/me gives it — the stored flag, read back after
     // this login wrote it: a new account takes the provider's (Yandex always,
     // Google its own `email_verified`), a link or a takeover of an unconfirmed
-    // account sets it true. Without it the app took the e-mail for
-    // unconfirmed until its next start and asked a code of a person whose
+    // account sets it true, and so does a later login once the provider has
+    // confirmed the account's own address. Without it the app took the e-mail
+    // for unconfirmed until its next start and asked a code of a person whose
     // address the provider had proven (thread «Отзыв без текста», 21.11.2026).
     return res.status(200).json({
       success: true,

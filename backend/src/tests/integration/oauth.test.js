@@ -31,6 +31,7 @@ jest.unstable_mockModule('google-auth-library', () => ({
 
 const request = (await import('supertest')).default;
 const app = (await import('../../server.js')).default;
+const { authenticateWithOAuth } = await import('../../services/authService.js');
 const { clearAllData, query } = await import('../utils/database.js');
 const { getUserByEmail, createTestUser } = await import('../utils/auth.js');
 const { oauthProviderResponses } = await import('../fixtures/users.js');
@@ -336,29 +337,9 @@ describe('POST /api/v1/auth/oauth — the answer says whether the e-mail is conf
     expect(await storedFlag('google-user@gmail.com')).toBe(false);
   });
 
-  // The stored flag, not the provider's word of this login: a second login
-  // does not re-read it (authenticateWithOAuth, the existing-account path) —
-  // Google says «confirmed» now, the account was made «not confirmed», the
-  // answer says what is stored. A login whose provider and store agree could
-  // not tell the two sources apart (Phase 3.5 review).
-  test('a second login answers the stored flag, not this login\'s word of the provider', async () => {
-    mockVerifyIdToken.mockResolvedValue({
-      getPayload: () => ({ ...oauthProviderResponses.google, email_verified: false }),
-    });
-    const first = await postOAuth({ provider: 'google', token: DUMMY_TOKEN }).expect(200);
-    expect(first.body.data.user.emailVerified).toBe(false);
-
-    mockVerifyIdToken.mockResolvedValue({
-      getPayload: () => ({ ...oauthProviderResponses.google, email_verified: true }),
-    });
-    const second = await postOAuth({ provider: 'google', token: DUMMY_TOKEN }).expect(200);
-
-    expect(second.body.data.user.id).toBe(first.body.data.user.id);
-    expect(second.body.data.user.emailVerified).toBe(false);
-    expect(await storedFlag('google-user@gmail.com')).toBe(false);
-  });
-
-  test('a second Yandex login: true, as stored at the first one', async () => {
+  // The second login through Google, where the stored flag and the provider's
+  // word may part, has a block of its own below.
+  test('a second Yandex login: true', async () => {
     mockYandexInfo(yandexBody());
     await postOAuth({ provider: 'yandex', token: DUMMY_TOKEN }).expect(200);
 
@@ -401,6 +382,110 @@ describe('POST /api/v1/auth/oauth — the answer says whether the e-mail is conf
   });
 });
 
+describe('POST /api/v1/auth/oauth — a second login confirms the e-mail once the provider has', () => {
+  // An account made before Google confirmed its address is stored as «not
+  // confirmed», and its person would need a code from a letter to leave a
+  // review. Once Google has confirmed the address, the next login confirms the
+  // e-mail (finding 10 of the thread «Отзыв без текста», the Coordinator's word
+  // of 10.12.2026). The rule: the flag turns true only when the provider has
+  // confirmed the address AND it is the account's own — another one, changed at
+  // the provider since, says nothing about it. It never turns back to false,
+  // and a refused login writes nothing.
+  const OWN = 'google-user@gmail.com';
+  const CHANGED = 'google-user-changed@gmail.com';
+
+  const signInWithGoogle = (email, confirmed) => {
+    mockVerifyIdToken.mockResolvedValue({
+      getPayload: () => ({ ...oauthProviderResponses.google, email, email_verified: confirmed }),
+    });
+    return postOAuth({ provider: 'google', token: DUMMY_TOKEN });
+  };
+
+  /** The account, made by a login whose address Google had not confirmed yet. */
+  const unconfirmedAccount = async () => {
+    const res = await signInWithGoogle(OWN, false).expect(200);
+    expect(res.body.data.user.emailVerified).toBe(false); // the premise
+    return res.body.data.user.id;
+  };
+
+  const storedUser = async (id) => (await query(
+    'SELECT email, email_verified, last_login_at FROM users WHERE id = $1',
+    [id],
+  )).rows[0];
+
+  // All eight combinations of the three inputs, the outcome written out by the
+  // rule. The answer carries the stored flag, not this login's word of the
+  // provider — in three of the rows the two differ, so the test can tell.
+  test.each([
+    // stored before, Google says «confirmed», of the address → stored after
+    [false, true, OWN, true],
+    [false, true, CHANGED, false],
+    [false, false, OWN, false],
+    [false, false, CHANGED, false],
+    [true, true, OWN, true],
+    [true, true, CHANGED, true],
+    [true, false, OWN, true],
+    [true, false, CHANGED, true],
+  ])('stored %s, Google says confirmed=%s of %s → %s, in the database and in the answer', async (before, says, address, after) => {
+    const id = await unconfirmedAccount();
+    await query('UPDATE users SET email_verified = $1 WHERE id = $2', [before, id]);
+
+    const res = await signInWithGoogle(address, says).expect(200);
+
+    expect(res.body.data.user.id).toBe(id);
+    expect(res.body.data.user.emailVerified).toBe(after);
+    // The account keeps its own address, whatever the provider's is now.
+    expect(await storedUser(id)).toMatchObject({ email: OWN, email_verified: after });
+  });
+
+  test('through Yandex as well: its word is always «confirmed»', async () => {
+    mockYandexInfo(yandexBody());
+    const first = await postOAuth({ provider: 'yandex', token: DUMMY_TOKEN }).expect(200);
+    const { id } = first.body.data.user;
+    await query('UPDATE users SET email_verified = false WHERE id = $1', [id]);
+
+    const res = await postOAuth({ provider: 'yandex', token: DUMMY_TOKEN }).expect(200);
+
+    expect(res.body.data.user.id).toBe(id);
+    expect(res.body.data.user.emailVerified).toBe(true);
+    expect(await storedUser(id)).toMatchObject({ email_verified: true });
+  });
+
+  // oauthService already hands the address over in this form; the service does
+  // not count on it here, as it does not in its lookup by e-mail.
+  test('the provider\'s address is compared in the form the account keeps: lower case, no spaces around', async () => {
+    const id = await unconfirmedAccount();
+
+    const { user } = await authenticateWithOAuth({
+      provider: 'google',
+      providerId: oauthProviderResponses.google.sub,
+      email: '  Google-User@Gmail.COM ',
+      name: 'Google Пользователь',
+      avatarUrl: null,
+      emailVerified: true,
+    }, { reserveNewAccount: async () => { throw new Error('no new account is made here'); } });
+
+    expect(user.id).toBe(id);
+    expect(user.email_verified).toBe(true);
+    expect(await storedUser(id)).toMatchObject({ email_verified: true });
+  });
+
+  test.each([
+    ['a panel account (admin)', "role = 'admin'", 'OAUTH_EMAIL_NOT_VERIFIED'],
+    ['a panel account (viewer)', "role = 'viewer'", 'OAUTH_EMAIL_NOT_VERIFIED'],
+    ['the seed house', 'is_service_account = TRUE', 'OAUTH_EMAIL_NOT_VERIFIED'],
+    ['a switched-off account', 'is_active = FALSE', 'ACCOUNT_DEACTIVATED'],
+  ])('%s: refused as before, neither the flag nor the login time written', async (_account, change, code) => {
+    const id = await unconfirmedAccount();
+    await query(`UPDATE users SET ${change}, last_login_at = NULL WHERE id = $1`, [id]);
+
+    const res = await signInWithGoogle(OWN, true).expect(403);
+
+    expect(res.body.error.code).toBe(code);
+    expect(await storedUser(id)).toMatchObject({ email_verified: false, last_login_at: null });
+  });
+});
+
 describe('a review right after a login through Google or Yandex — no code asked', () => {
   // The provider has proven the address: the login confirms the e-mail
   // (authenticateWithOAuth), and the first review goes through without the
@@ -427,6 +512,12 @@ describe('a review right after a login through Google or Yandex — no code aske
     establishmentId = card.id;
   });
 
+  /** A review by the person `login` answered, with that login's token. */
+  const postReview = (login) => request(app)
+    .post('/api/v1/reviews')
+    .set('Authorization', `Bearer ${login.body.data.accessToken}`)
+    .send({ establishmentId, rating: 5, content: 'Вкусно и быстро, приду ещё' });
+
   test.each([
     ['Yandex', 'yandex', () => mockYandexInfo(yandexBody())],
     ['Google', 'google', () => mockVerifyIdToken.mockResolvedValue({ getPayload: () => oauthProviderResponses.google })],
@@ -434,12 +525,24 @@ describe('a review right after a login through Google or Yandex — no code aske
     arrange();
     const login = await postOAuth({ provider, token: DUMMY_TOKEN }).expect(200);
 
-    const res = await request(app)
-      .post('/api/v1/reviews')
-      .set('Authorization', `Bearer ${login.body.data.accessToken}`)
-      .send({ establishmentId, rating: 5, content: 'Вкусно и быстро, приду ещё' })
-      .expect(201);
+    const res = await postReview(login).expect(201);
 
+    expect(res.body.data.review.user_id).toBe(login.body.data.user.id);
+  });
+
+  test('Google, the address confirmed after the account was made: refused at first, after the next login — 201', async () => {
+    mockVerifyIdToken.mockResolvedValue({
+      getPayload: () => ({ ...oauthProviderResponses.google, email_verified: false }),
+    });
+    const early = await postOAuth({ provider: 'google', token: DUMMY_TOKEN }).expect(200);
+    const refused = await postReview(early).expect(422);
+    expect(refused.body.error.code).toBe('EMAIL_NOT_VERIFIED');
+
+    mockVerifyIdToken.mockResolvedValue({ getPayload: () => oauthProviderResponses.google });
+    const login = await postOAuth({ provider: 'google', token: DUMMY_TOKEN }).expect(200);
+    const res = await postReview(login).expect(201);
+
+    expect(login.body.data.user.id).toBe(early.body.data.user.id);
     expect(res.body.data.review.user_id).toBe(login.body.data.user.id);
   });
 });

@@ -1295,7 +1295,8 @@ async function takeOverUnverifiedAccount(existingUser, { provider, providerId, n
  * Authenticates a user via OAuth provider data.
  *
  * Three scenarios handled:
- * 1. Existing OAuth user (same provider + providerId) → login
+ * 1. Existing OAuth user (same provider + providerId) → login; it confirms the
+ *    record's e-mail once the provider has confirmed that very address
  * 2. Email matches existing user + provider email verified → link account
  *    (2c: if the record's own e-mail was never confirmed, the record passes to
  *    the person signing in — takeOverUnverifiedAccount)
@@ -1361,13 +1362,35 @@ export async function authenticateWithOAuth(providerData, { reserveNewAccount })
       // (accountDeletionService) or a block that commits after it leaves the
       // record switched off — the login must neither write into it nor open a
       // session for it (Phase 3.5, В1).
+      //
+      // The same write confirms the e-mail once the provider has confirmed the
+      // address the record stands on: an account made before that would need a
+      // code from a letter for what the provider has proven since (thread
+      // «Отзыв без текста», finding 10; the Coordinator's word, 10.12.2026).
+      // Another address at the provider says nothing about this one, and
+      // nothing here turns the flag back to false. The rule is a part of SET,
+      // not of WHERE: no row written means «switched off» and only that.
       const touched = await pool.query(
-        'UPDATE users SET last_login_at = $1 WHERE id = $2 AND is_active = TRUE',
-        [new Date(), user.id],
+        `UPDATE users
+         SET last_login_at = $1,
+             email_verified = CASE WHEN $3 AND email = $4 THEN TRUE ELSE email_verified END
+         WHERE id = $2 AND is_active = TRUE
+         RETURNING email_verified`,
+        [new Date(), user.id, emailVerified === true, email.toLowerCase().trim()],
       );
       if (touched.rowCount === 0) {
         throw new Error('ACCOUNT_DEACTIVATED');
       }
+
+      // The answer carries the flag as it is stored now, not as the lookup
+      // found it (authController.oauthLogin). Someone else may have raised it
+      // in between — a code from a letter, a takeover: the log names the
+      // provider only when the provider did confirm.
+      const emailConfirmed = touched.rows[0].email_verified;
+      if (emailVerified === true && emailConfirmed && !user.email_verified) {
+        logger.info('OAuth login: e-mail confirmed by the provider', { userId: user.id, provider });
+      }
+      user.email_verified = emailConfirmed;
 
       logger.info('OAuth login: existing user', { userId: user.id, provider });
 

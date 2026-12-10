@@ -41,6 +41,8 @@ const ADDRESSES = {
   google: 'google-logs@gmail.com',
   linked: 'linked-logs@example.by',
   claimed: 'claimed-logs@example.by',
+  late: 'late-logs@gmail.com',
+  moved: 'moved-logs@gmail.com',
   registered: 'registered-logs@example.by',
 };
 const PHONE = '+375291112233';
@@ -155,6 +157,27 @@ describe('Google and Yandex sign-in: the account and the provider in the log, ne
     expectNoPersonalData(calls);
     const refusal = calls.find(({ args }) => args[0] === 'OAuth login: unverified email tried to claim existing account');
     expect(refusal.args[1]).toEqual({ userId: claimed.id, provider: 'google' });
+  });
+
+  test('an address Google confirms later: one line, at the sign-in that confirms it, the account by its id', async () => {
+    let userId;
+
+    const calls = await logWhile(async () => {
+      const first = await googleSignIn('google-sub-late', ADDRESSES.late, false).expect(200);
+      userId = first.body.data.user.id;
+      // No line while the account stays unconfirmed: Google has not confirmed
+      // its address, then has confirmed another one.
+      await googleSignIn('google-sub-late', ADDRESSES.late, false).expect(200);
+      await googleSignIn('google-sub-late', ADDRESSES.moved).expect(200);
+      await googleSignIn('google-sub-late', ADDRESSES.late).expect(200); // the line
+      await googleSignIn('google-sub-late', ADDRESSES.late).expect(200); // confirmed already: no line
+    });
+
+    expectNoPersonalData(calls);
+    const confirmed = calls.filter(({ args }) => args[0] === 'OAuth login: e-mail confirmed by the provider');
+    expect(confirmed).toEqual([
+      { level: 'info', args: ['OAuth login: e-mail confirmed by the provider', { userId, provider: 'google' }] },
+    ]);
   });
 });
 
