@@ -134,6 +134,22 @@ const MARKERS = [
               AND table_name = 'users'
               AND column_name = 'avatar_approved_url'`,
   },
+  {
+    id: '043',
+    label: 'a review\'s text may be NULL: content and text nullable, no check_content_length (the state, not a trace of the run — production was in it before 043)',
+    // 043 only drops what an older database may carry and adds nothing of its
+    // own, so there is no mark that it ran: this checks what it guarantees.
+    query: `SELECT 1
+            WHERE (SELECT COUNT(*) FROM information_schema.columns
+                   WHERE table_schema = 'public'
+                     AND table_name = 'reviews'
+                     AND column_name IN ('content', 'text')
+                     AND is_nullable = 'YES') = 2
+              AND NOT EXISTS (SELECT 1 FROM information_schema.table_constraints
+                   WHERE table_schema = 'public'
+                     AND table_name = 'reviews'
+                     AND constraint_name = 'check_content_length')`,
+  },
 ];
 
 function maskUrl(url) {
