@@ -1,21 +1,22 @@
 -- =====================================================
 -- RESTAURANT GUIDE BELARUS — PRODUCTION SCHEMA
 -- =====================================================
--- Covers migrations 001-029 + 031-042. Regenerated 2026-09-02 (artefact
+-- Covers migrations 001-029 + 031-043. Regenerated 2026-09-02 (artefact
 -- audit, slice B) against PostgreSQL 16.4 / PostGIS; 033-035 spliced in
 -- 2026-10-12, 037-042 spliced in 2026-11-12 (see the notes after the
--- migration list). 036 changes data only, so nothing of it lives here.
+-- migration list). 036 changes data only and 043 found nothing to change,
+-- so nothing of either lives here.
 --
 -- *** 030 IS DELIBERATELY ABSENT. DO NOT "COMPLETE" THIS FILE BY ADDING IT. ***
 -- The canon CHECK on establishments.categories / .cuisines (030, CAT-C-2.9) is
 -- dormant in production: it is applied only AFTER the placeholder-seed wipe at
 -- real-500 import-prep, because placeholder rows carry English tokens that the
 -- constraint rejects (23514). This snapshot's job is to mirror what production
--- actually runs — not the migration catalogue. Production = 001-029 + 031-042.
+-- actually runs — not the migration catalogue. Production = 001-029 + 031-043.
 --
 -- Baking 030 in also breaks the CI gate, and that is not hypothetical: it was
 -- tried on 2026-09-02 and run 33666684491 went red. `.github/workflows/ci.yml`
--- builds the test database FROM THIS FILE, then applies 031-035 and 037-042 on
+-- builds the test database FROM THIS FILE, then applies 031-035 and 037-043 on
 -- top; `src/tests/integration/admin-quality-health.test.js` must INSERT
 -- off-canon rows to prove the quality checker detects them, and the constraint
 -- makes that impossible — the whole suite dies at fixture setup with
@@ -83,6 +84,8 @@
 --                                        042 establishment_media_kinds_042
 --                                            (former type of the rows moved
 --                                            from exterior/dishes to interior)
+--                                        043 review text optional — nothing
+--                                            in this file
 --
 -- Note on 033-035 (2026-10-12): applied to production by hand (033/034 on
 -- 2026-09-08, 035 on 2026-10-12, each after its code deployed) and spliced
@@ -118,6 +121,11 @@
 -- refused in all three). establishments_city_check keeps both Могилёв
 -- spellings; an off-canon INSERT (categories ARRAY['restaurant']) succeeds
 -- here and fails with 030 on top.
+--
+-- Note on 043 (2026-12-10): applied to production by hand, and it changed
+-- nothing there: reviews.content and reviews.text allowed NULL already, and no
+-- CHECK read the text (looked at right before it and right after). The same
+-- holds in this file, so its body stays as it was.
 --
 -- Note on migration 027: applied as three artifacts on the source DB
 -- (027a_add_slug_column.sql → scripts/backfill-slugs.js → 027b_add_slug_constraints.sql)

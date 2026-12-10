@@ -74,8 +74,10 @@ function mockPoolFor({ oauthRows = [], emailRows = [], returnedUser = null, inse
       return insertError ? Promise.reject(insertError) : Promise.resolve({ rows: [returnedUser] });
     }
     if (sql.includes('SET auth_method')) return Promise.resolve({ rows: [returnedUser] });
+    // The existing user's login: the write answers with the flag it left stored.
+    if (sql.includes('SET last_login_at')) return Promise.resolve({ rows: [{ email_verified: true }], rowCount: 1 });
     if (sql.includes('INSERT INTO refresh_tokens')) return Promise.resolve({ rows: [], rowCount: 1 });
-    return Promise.resolve({ rows: [] }); // last_login_at update, etc.
+    return Promise.resolve({ rows: [] });
   });
 }
 
@@ -236,6 +238,19 @@ describe('authenticateWithOAuth — the log holds no e-mail', () => {
       provider: 'yandex',
       constraint: 'users_email_key',
     });
+  });
+
+  // The flag may be raised by another between the lookup and the write — a code
+  // from a letter, a takeover: here the lookup finds it down and the write
+  // answers with it up, while the provider has not confirmed the address.
+  test('an e-mail confirmed by another meanwhile: the answer says so, the log does not put it down to the provider', async () => {
+    mockPoolFor({ oauthRows: [userRow({ email_verified: false })] });
+
+    const result = await signIn(yandexProvider({ emailVerified: false }));
+
+    expect(result.user.email_verified).toBe(true);
+    expect(line('OAuth login: existing user').context).toEqual({ userId: 'user-1', provider: 'yandex' });
+    expect(line('OAuth login: e-mail confirmed by the provider')).toBeUndefined();
   });
 
   test('the other paths (login, link) wrote none before and write none now', async () => {

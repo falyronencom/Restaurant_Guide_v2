@@ -90,8 +90,9 @@ export const ESTABLISHMENT_NOT_ACTIVE_TEXT =
  * this code «Попробуйте позже»). A login through Yandex, or through Google
  * whose address Google confirmed, confirms the e-mail, and those people never
  * read the text; a Google account with an unconfirmed address confirms by
- * code as anyone does. 422, as the other refusals of a review's content — not
- * 403: a 403 gets a general phrase in those builds instead of this text.
+ * code as anyone does, or by its next login once Google has confirmed the
+ * address. 422, as the other refusals of a review's content — not 403: a 403
+ * gets a general phrase in those builds instead of this text.
  */
 export const EMAIL_NOT_VERIFIED_TEXT =
   'Чтобы оставить отзыв, подтвердите почту: «Профиль» → «Подтвердить email»';
