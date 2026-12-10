@@ -171,10 +171,10 @@ describe('what a read leaves behind', () => {
     await turns();
   });
 
-  it('nor does one that ends after it, built the way Node 20.16 and up builds a request\'s body', async () => {
-    // undici 6, core/util ReadableStreamFrom: a byte stream, closed in a
-    // microtask of its own — on a stream cancelled meanwhile that throws
-    // outside any promise.
+  it('nor does one that ends after it, closed in a microtask of its own', async () => {
+    // The shape undici 6 (Node 20.16 and up) gives a request's body, as
+    // core/util ReadableStreamFrom builds it: on a stream cancelled meanwhile
+    // that close throws outside any promise.
     let end = () => {};
     let given = false;
     const next = () => (given

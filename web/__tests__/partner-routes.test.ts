@@ -652,13 +652,13 @@ describe('a body that stalls on its way', () => {
     });
     const init = { method: 'POST', headers: SIGNED, body, duplex: 'half' } as RequestInit;
     const answers: Response[] = [];
+    const statuses = () => answers.map((res) => res.status);
     void post(new Request('http://localhost:3000/api/partner', init)).then((res) => answers.push(res));
 
     await jest.advanceTimersByTimeAsync(14_000);
-    expect(answers).toEqual([]);
+    expect(statuses()).toEqual([]);
     await jest.advanceTimersByTimeAsync(1_000);
-    expect(answers).toHaveLength(1);
-    expect(answers[0].status).toBe(400);
+    expect(statuses()).toEqual([400]);
     expect(await answers[0].json()).toEqual({ ok: false, code: 'NETWORK' });
     expect(operation).not.toHaveBeenCalled();
   });

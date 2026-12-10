@@ -167,12 +167,12 @@ describe.each(ROUTES)('$route — before and as its body is read', ({ post, oper
     jest.useFakeTimers();
     const { request } = streamed(SIGNED, [jsonOf(body).slice(0, 4)], 'silence');
     const answers: Response[] = [];
+    const statuses = () => answers.map((res) => res.status);
     void post(request).then((res) => answers.push(res));
     await jest.advanceTimersByTimeAsync(14_000);
-    expect(answers).toEqual([]);
+    expect(statuses()).toEqual([]);
     await jest.advanceTimersByTimeAsync(1_000);
-    expect(answers).toHaveLength(1);
-    expect(answers[0].status).toBe(400);
+    expect(statuses()).toEqual([400]);
     expect(await answers[0].json()).toEqual({ ok: false, code: 'NETWORK' });
     expect(answers[0].headers.get('connection')).toBe('close');
     expect(operation).not.toHaveBeenCalled();
@@ -199,7 +199,7 @@ describe('what an ordinary request gets is as it was', () => {
     expect(deleteAccount).not.toHaveBeenCalled();
   });
 
-  it('the longest name the server takes, in the costliest JSON, is read', async () => {
+  it('a name of as many letters as the server takes, in the costliest JSON, is read', async () => {
     // 50 letters (backend utils/userName.js NAME_MAX_LENGTH, counted after
     // NFC): «ᾂ» is one letter, four characters decomposed, each six bytes
     // escaped.

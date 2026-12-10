@@ -15,7 +15,14 @@
 const jar = { get: jest.fn(), set: jest.fn(), delete: jest.fn() };
 
 jest.mock('next/headers', () => ({ cookies: jest.fn(async () => jar) }));
-jest.mock('next/server', () => ({ NextResponse: { json: jest.fn() } }));
+jest.mock('next/server', () => ({
+  NextResponse: {
+    json: (body: unknown, init?: { status?: number }) => ({
+      status: init?.status ?? 200,
+      json: async () => body,
+    }),
+  },
+}));
 jest.mock('@/lib/api/client', () => ({ serverFetch: jest.fn() }));
 
 import { POST as deletePost } from '@/app/api/account/delete/route';
@@ -45,7 +52,9 @@ it.each([
     },
     body: JSON.stringify(body),
   });
-  expect(await (await post(request)).json()).toEqual({ ok: false, code: 'NO_SESSION' });
+  const refusal = await post(request);
+  expect(refusal.status).toBe(401); // the early one: the operation's answer goes out with 200
+  expect(await refusal.json()).toEqual({ ok: false, code: 'NO_SESSION' });
 
   expect(await operation()).toEqual({ ok: false, code: 'NO_SESSION' });
   expect(jar.set).not.toHaveBeenCalled();

@@ -37,9 +37,9 @@ export const MAX_CARD_FORM_BODY_BYTES = 256 * 1024;
 
 /**
  * The bound of the visitor's account calls (api/account): one short field
- * each. The longest is a name: 50 letters (backend utils/userName.js
- * NAME_MAX_LENGTH), in the costliest JSON — every letter decomposed into four
- * escaped characters, 24 bytes — 1 211 bytes (account-body-guard.test.ts).
+ * each, the longest a name. 50 letters (backend utils/userName.js
+ * NAME_MAX_LENGTH) in the costliest JSON — every letter decomposed into four
+ * escaped characters, 24 bytes — are 1 211 bytes (account-body-guard.test.ts).
  */
 export const MAX_ACCOUNT_BODY_BYTES = 4 * 1024;
 
@@ -99,9 +99,9 @@ export async function readBodyText(request: Request, maxBytes: number): Promise<
   let late = false;
   // The reader lets go of the stream, which ends the read under way at once.
   // Not a cancel: that waits for the source, and a silent sender's answers
-  // only when the connection is gone; and a body that ends after a cancel
-  // would throw outside any promise (the way undici 6, Node 20.16 and up,
-  // builds a request's body).
+  // only when the connection is gone; and a source that closes the stream
+  // after a cancel throws outside any promise (undici 6, the fetch of Node
+  // 20.16 and up, closes a request's body in a microtask of its own).
   const deadline = setTimeout(() => {
     late = true;
     reader.releaseLock();
