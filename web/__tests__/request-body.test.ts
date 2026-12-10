@@ -137,7 +137,8 @@ describe('the bound', () => {
     ['one short of it', { 'content-length': '10' }],
     ['the bound itself', { 'content-length': String(BOUND) }],
   ])('is counted on what comes, whatever length the request names — %s', async (_named, headers) => {
-    expect(await readBodyText(requestOf(ending(['x'.repeat(1000), 'x'.repeat(24)]), headers), BOUND)).toHaveLength(BOUND);
+    const fits = await readBodyText(requestOf(ending(['x'.repeat(1000), 'x'.repeat(24)]), headers), BOUND);
+    expect(fits).toBe('x'.repeat(BOUND));
     const over = await readBodyText(requestOf(ending(['x'.repeat(1000), 'x'.repeat(25)]), headers), BOUND);
     await expectRefusal(over, 413, 'PAYLOAD_TOO_LARGE', null);
   });
@@ -147,8 +148,15 @@ describe('the bound', () => {
     expect(await readBodyText(giving('я'.repeat(BOUND / 2)), BOUND)).toHaveLength(BOUND / 2);
     await expectRefusal(await readBodyText(giving('я'.repeat(BOUND / 2 + 1)), BOUND), 413, 'PAYLOAD_TOO_LARGE', null);
   });
+});
 
-  it('a body of nothing is an empty text', async () => {
+describe('the text', () => {
+  it('of a body in many pieces is as it was sent', async () => {
+    const pieces = Array.from({ length: 200 }, (_piece, i) => `${i},`); // 690 bytes
+    expect(await readBodyText(requestOf(ending(pieces)), BOUND)).toBe(pieces.join(''));
+  });
+
+  it('of a body of nothing is empty', async () => {
     expect(await readBodyText(requestOf(ending([])), BOUND)).toBe('');
   });
 });
@@ -188,10 +196,11 @@ describe('the memory a body takes', () => {
     });
     const before = held();
     const read = outcomeOf(readBodyText(request, bound));
-    while (given < bytes) await turns();
+    while (given < bytes && read.now() === undefined) await turns();
     await turns();
-    expect(held() - before).toBeLessThan(8 * bound); // kept as pieces, it is ≈ 50 times the bound
-    expect(read.now()).toBeUndefined();
+    const taken = held() - before;
+    expect([given, read.now()]).toEqual([bytes, undefined]); // all of it here, and still being read
+    expect(taken).toBeLessThan(8 * bound); // 0.2 MB of these 2; kept as pieces, the same body took 21 MB
   });
 
   it('follows what has come, up to the bound, and is not copied over for every piece', async () => {
