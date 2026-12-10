@@ -7,6 +7,8 @@
  * (cross-origin → 403, operation untouched), the body is parsed/validated, and
  * the operation's {ok,…} envelope returns verbatim. Node env: the guard's 403
  * is a real global Response; NextResponse.json is stubbed; operations mocked.
+ * What comes before the body — the session cookie, the bound, the deadline —
+ * is in account-body-guard.test.
  */
 jest.mock('next/server', () => ({
   NextResponse: {
@@ -31,16 +33,15 @@ import {
   updateProfile,
 } from '@/lib/account/operations';
 
-const SAME = { origin: 'http://localhost:3000', host: 'localhost:3000' };
+/** Same origin, and signed in: the list and the update want a session cookie before the body. */
+const SAME = { origin: 'http://localhost:3000', host: 'localhost:3000', cookie: 'rg_at=access-token; rg_rt=refresh-token' };
 const CROSS = { origin: 'http://evil.example', host: 'localhost:3000' };
 
 function makeRequest(headers: Record<string, string>, body?: unknown): Request {
   return {
     headers: { get: (k: string) => headers[k.toLowerCase()] ?? null },
-    json: async () => {
-      if (body === undefined) throw new Error('no body');
-      return body;
-    },
+    text: async () => (body === undefined ? '' : JSON.stringify(body)),
+    body: null,
   } as unknown as Request;
 }
 

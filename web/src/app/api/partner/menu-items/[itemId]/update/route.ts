@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { checkName, checkPrice, checkSection, type MenuItemChanges } from '@/lib/partner/menu-format';
 import { updateMenuItemAction } from '@/lib/partner/operations';
-import { hasSessionCookie, readBodyText } from '@/lib/partner/request-body';
+import { readBodyText, refuseWithoutSession } from '@/lib/partner/request-body';
 import { assertSameOrigin } from '@/lib/partner/same-origin';
 
 /*
@@ -15,7 +15,8 @@ import { assertSameOrigin } from '@/lib/partner/same-origin';
  *
  * Before the body is read (Phase 4.5, P2 3): a request without a session
  * cookie is refused (the API would refuse it anyway), and a body over
- * MAX_BODY_BYTES is not read further than that.
+ * MAX_BODY_BYTES is not read further than that, nor longer than
+ * BODY_DEADLINE_MS (lib/partner/request-body.ts).
  */
 
 export const runtime = 'nodejs';
@@ -61,18 +62,13 @@ export async function POST(
   request: Request,
   ctx: { params: Promise<{ itemId: string }> },
 ): Promise<Response> {
-  const blocked = assertSameOrigin(request);
+  const blocked = assertSameOrigin(request) ?? refuseWithoutSession(request);
   if (blocked) return blocked;
-  if (!hasSessionCookie(request)) {
-    return NextResponse.json({ ok: false, code: 'NO_SESSION' }, { status: 401 });
-  }
 
   let changes: MenuItemChanges | null;
   try {
     const text = await readBodyText(request, MAX_BODY_BYTES);
-    if (text === null) {
-      return NextResponse.json({ ok: false, code: 'PAYLOAD_TOO_LARGE' }, { status: 413 });
-    }
+    if (typeof text !== 'string') return text;
     changes = changesOf(JSON.parse(text));
   } catch {
     // Not JSON — or a body that broke off as it was read (part Б: 400, as the

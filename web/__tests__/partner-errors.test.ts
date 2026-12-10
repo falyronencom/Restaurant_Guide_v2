@@ -62,6 +62,7 @@ const CABINET_CODES = [
   'INVALID_STATUS_TRANSITION', // suspendEstablishment: not published
   'CSRF', // the cabinet's own same-origin guard (lib/partner/same-origin.ts)
   'PAYLOAD_TOO_LARGE', // a body over its bound: the menu line's edit (16 KB), the form's save and create (256 KB, part Б)
+  'NETWORK', // a request that failed on its way, and a body not here in 15 s (lib/partner/request-body.ts)
 ];
 
 const FALLBACK = 'Не удалось выполнить запрос. Попробуйте позже.';
