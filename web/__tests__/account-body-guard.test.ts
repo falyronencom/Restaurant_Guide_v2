@@ -12,8 +12,9 @@
  */
 jest.mock('next/server', () => ({
   NextResponse: {
-    json: (body: unknown, init?: { status?: number }) => ({
+    json: (body: unknown, init?: { status?: number; headers?: Record<string, string> }) => ({
       status: init?.status ?? 200,
+      headers: new Headers(init?.headers),
       json: async () => body,
     }),
   },
@@ -115,21 +116,30 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 describe.each(ROUTES)('$route — before and as its body is read', ({ post, operation, body, given }) => {
-  it('without a session cookie: 401 NO_SESSION, nothing of the body taken, nothing sent', async () => {
-    for (const cookie of [undefined, 'other=1', 'rg_at=; rg_rt=', 'xrg_at=token', 'rg_user=%7B%22id%22%3A%22u1%22%7D']) {
-      const { request, taken } = streamed(cookie ? { ...SAME, cookie } : SAME, [jsonOf(body)]);
-      const res = await post(request);
-      expect(res.status).toBe(401);
-      expect(await res.json()).toEqual({ ok: false, code: 'NO_SESSION' });
-      expect(res.headers.get('connection')).toBe('close');
-      expect(taken()).toBe(0);
-    }
+  it.each([
+    ['no cookie at all', undefined],
+    ['others', 'other=1; rg_user=%7B%22id%22%3A%22u1%22%7D'],
+    ['its name within another\'s', 'xrg_at=token; rg_rtx=token'],
+    ['a name without a value', 'rg_at; rg_rt; rg_at1'],
+    ['an empty one', 'rg_at=; rg_rt='],
+    ['one of spaces', 'rg_at= ; rg_rt= '],
+  ])('without a session cookie — %s: 401 NO_SESSION, nothing of the body taken, nothing sent', async (_which, cookie) => {
+    const { request, taken } = streamed(cookie ? { ...SAME, cookie } : SAME, [jsonOf(body)]);
+    const res = await post(request);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ ok: false, code: 'NO_SESSION' });
+    expect(res.headers.get('connection')).toBeNull(); // the body may still be on its way: not closed under it
+    expect(taken()).toBe(0);
     expect(operation).not.toHaveBeenCalled();
   });
 
-  it('with the refresh cookie alone: the body is read and its field handed on', async () => {
-    const { request } = streamed({ ...SAME, cookie: 'rg_rt=refresh-token' }, [jsonOf(body)]);
-    await post(request);
+  it.each([
+    ['the access one alone', 'rg_at=access-token'],
+    ['the refresh one alone', 'rg_rt=refresh-token'],
+    ['the access one after another', 'rg_user=%7B%22id%22%3A%22u1%22%7D; rg_at=access-token'],
+    ['the refresh one between others', 'rg_user=%7B%22id%22%3A%22u1%22%7D; rg_rt=refresh-token; other=1'],
+  ])('with a session cookie — %s: the body is read and its field handed on', async (_which, cookie) => {
+    await post(streamed({ ...SAME, cookie }, [jsonOf(body)]).request);
     expect(operation.mock.calls).toEqual([[given]]);
   });
 
@@ -141,7 +151,7 @@ describe.each(ROUTES)('$route — before and as its body is read', ({ post, oper
     const res = await post(streamed(SIGNED, [jsonOf(body, BOUND + 1)]).request);
     expect(res.status).toBe(413);
     expect(await res.json()).toEqual({ ok: false, code: 'PAYLOAD_TOO_LARGE' });
-    expect(res.headers.get('connection')).toBe('close');
+    expect(res.headers.get('connection')).toBeNull();
     expect(operation).not.toHaveBeenCalled();
   });
 
@@ -150,7 +160,14 @@ describe.each(ROUTES)('$route — before and as its body is read', ({ post, oper
     const res = await post(request);
     expect(res.status).toBe(413);
     expect(await res.json()).toEqual({ ok: false, code: 'PAYLOAD_TOO_LARGE' });
+    expect(res.headers.get('connection')).toBeNull();
     expect(taken()).toBe(0);
+    expect(operation).not.toHaveBeenCalled();
+  });
+
+  it('a length short of the body in its header: the bound is still counted on what comes', async () => {
+    const res = await post(streamed({ ...SIGNED, 'content-length': '10' }, [jsonOf(body, BOUND + 1)]).request);
+    expect(res.status).toBe(413);
     expect(operation).not.toHaveBeenCalled();
   });
 
@@ -189,6 +206,7 @@ describe('what an ordinary request gets is as it was', () => {
     const res = await profileUpdatePost(streamed(SIGNED, ['{"name":"А'], then).request);
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ ok: false, code: 'BAD_REQUEST' });
+    expect(res.headers.get('connection')).toBeNull();
     expect(updateProfile).not.toHaveBeenCalled();
   });
 
@@ -196,6 +214,7 @@ describe('what an ordinary request gets is as it was', () => {
     const res = await deletePost(streamed(SIGNED, ['{"confirmation":"УДАЛИТЬ"'], then).request);
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ ok: false, code: 'CONFIRMATION_REQUIRED' });
+    expect(res.headers.get('connection')).toBeNull();
     expect(deleteAccount).not.toHaveBeenCalled();
   });
 

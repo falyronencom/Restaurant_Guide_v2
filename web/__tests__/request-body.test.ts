@@ -2,14 +2,18 @@
  * @jest-environment node
  */
 /*
- * The deadline of a body (lib/partner/request-body readBodyText, finding 3 of
- * part Б of «Кабинет партнёра на сайте», 10.12.2026): all of it within 15 s.
- * And what a read leaves behind, whichever way it ends: no timer, nothing
- * waited for, no rejection of its own — one process serves the whole site. A
- * rejection nobody handles, or an error thrown outside any promise, fails the
- * test it happens in (jest-circus listens for both).
+ * How a body is read (lib/partner/request-body, findings 1 and 3 of part Б of
+ * «Кабинет партнёра на сайте», 10.12.2026): all of it within 15 s, no further
+ * than its bound, in no more memory than the bound calls for. And what a read
+ * leaves behind, whichever way it ends: no timer, nothing waited for, no
+ * rejection of its own — one process serves the whole site. A rejection
+ * nobody handles, or an error thrown outside any promise, fails the test it
+ * happens in (jest-circus listens for both).
  */
-import { readBodyText } from '@/lib/partner/request-body';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+
+import { readBodyText, refuseWithoutSession } from '@/lib/partner/request-body';
 
 const BOUND = 1024;
 
@@ -41,9 +45,11 @@ const ending = (pieces: string[]) => source(pieces, (controller) => controller.c
 const breaking = (pieces: string[]) => source(pieces, (controller) => controller.error(new Error('the connection is gone')));
 const silent = (pieces: string[]) => source(pieces, () => new Promise<void>(() => {}));
 
+type Outcome = string | Response | Error | undefined;
+
 /** What has come of a read by now; `undefined` — it is still under way. */
-function outcomeOf(read: Promise<string | Response>): { now: () => string | Response | Error | undefined } {
-  let seen: string | Response | Error | undefined;
+function outcomeOf(read: Promise<string | Response>): { now: () => Outcome } {
+  let seen: Outcome;
   read.then(
     (value) => {
       seen = value;
@@ -55,14 +61,16 @@ function outcomeOf(read: Promise<string | Response>): { now: () => string | Resp
   return { now: () => seen };
 }
 
-async function expectLate(outcome: string | Response | Error | undefined): Promise<void> {
+async function expectRefusal(outcome: Outcome, status: number, code: string, connection: string | null): Promise<void> {
   expect(outcome).toBeInstanceOf(Response);
   const res = outcome as Response;
-  // Not 408: on that one a browser sends the request again by itself.
-  expect(res.status).toBe(400);
-  expect(await res.json()).toEqual({ ok: false, code: 'NETWORK' });
-  expect(res.headers.get('connection')).toBe('close');
+  expect(res.status).toBe(status);
+  expect(await res.json()).toEqual({ ok: false, code });
+  expect(res.headers.get('connection')).toBe(connection);
 }
+
+/** Refused at the deadline. Not 408: on that one a browser sends the request again by itself. */
+const expectLate = (outcome: Outcome) => expectRefusal(outcome, 400, 'NETWORK', 'close');
 
 /** The event loop's own turns, the clock standing still — what is left unhandled shows itself. */
 async function turns(): Promise<void> {
@@ -74,6 +82,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.restoreAllMocks();
   jest.useRealTimers();
 });
 
@@ -122,6 +131,86 @@ describe('the deadline', () => {
   });
 });
 
+describe('the bound', () => {
+  it.each<[string, Record<string, string>]>([
+    ['no length', {}],
+    ['one short of it', { 'content-length': '10' }],
+    ['the bound itself', { 'content-length': String(BOUND) }],
+  ])('is counted on what comes, whatever length the request names — %s', async (_named, headers) => {
+    expect(await readBodyText(requestOf(ending(['x'.repeat(1000), 'x'.repeat(24)]), headers), BOUND)).toHaveLength(BOUND);
+    const over = await readBodyText(requestOf(ending(['x'.repeat(1000), 'x'.repeat(25)]), headers), BOUND);
+    await expectRefusal(over, 413, 'PAYLOAD_TOO_LARGE', null);
+  });
+
+  it('holds for a request that gives its body as text only', async () => {
+    const giving = (text: string) => ({ headers: new Headers(), body: null, text: async () => text }) as unknown as Request;
+    expect(await readBodyText(giving('я'.repeat(BOUND / 2)), BOUND)).toHaveLength(BOUND / 2);
+    await expectRefusal(await readBodyText(giving('я'.repeat(BOUND / 2 + 1)), BOUND), 413, 'PAYLOAD_TOO_LARGE', null);
+  });
+
+  it('a body of nothing is an empty text', async () => {
+    expect(await readBodyText(requestOf(ending([])), BOUND)).toBe('');
+  });
+});
+
+describe('the connection', () => {
+  // The late one closes it — expectLate, above and below.
+  it('is left open by every refusal but the late one', async () => {
+    const guest = new Request('http://localhost:3000/api', { method: 'POST' });
+    await expectRefusal(refuseWithoutSession(guest) ?? undefined, 401, 'NO_SESSION', null);
+    const byLength = requestOf(silent([]), { 'content-length': String(BOUND + 1) });
+    await expectRefusal(await readBodyText(byLength, BOUND), 413, 'PAYLOAD_TOO_LARGE', null);
+    const asItStreams = requestOf(silent(['x'.repeat(BOUND + 1)]));
+    await expectRefusal(await readBodyText(asItStreams, BOUND), 413, 'PAYLOAD_TOO_LARGE', null);
+  });
+});
+
+describe('the memory a body takes', () => {
+  /** What the process holds, garbage aside. */
+  function held(): number {
+    setFlagsFromString('--expose-gc');
+    (runInNewContext('gc') as () => void)();
+    const { heapUsed, arrayBuffers } = process.memoryUsage();
+    return heapUsed + arrayBuffers;
+  }
+
+  it('is of the order of the bound, however finely the body is cut', async () => {
+    const bound = 256 * 1024; // the card form's
+    const bytes = 100_000;
+    let given = 0;
+    const request = requestOf({
+      pull(controller) {
+        if (given === bytes) return new Promise<void>(() => {}); // the rest never comes
+        given += 1;
+        controller.enqueue(new Uint8Array(1));
+        return undefined;
+      },
+    });
+    const before = held();
+    const read = outcomeOf(readBodyText(request, bound));
+    while (given < bytes) await turns();
+    await turns();
+    expect(held() - before).toBeLessThan(8 * bound); // kept as pieces, it is ≈ 50 times the bound
+    expect(read.now()).toBeUndefined();
+  });
+
+  it('follows what has come, up to the bound, and is not copied over for every piece', async () => {
+    const decode = jest.spyOn(TextDecoder.prototype, 'decode');
+    const copy = jest.spyOn(Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array, 'set');
+    const room = () => (decode.mock.lastCall?.[0] as Uint8Array).buffer.byteLength;
+
+    await readBodyText(requestOf(ending(['x'.repeat(300), 'x'.repeat(100)])), 256 * 1024);
+    expect(room()).toBeLessThanOrEqual(2 * 400);
+    await readBodyText(requestOf(ending(['x'.repeat(BOUND - 1)])), BOUND);
+    expect(room()).toBeLessThanOrEqual(BOUND);
+
+    copy.mockClear();
+    const pieces = Array.from({ length: 1000 }, () => 'x');
+    expect(await readBodyText(requestOf(ending(pieces)), BOUND)).toBe('x'.repeat(1000));
+    expect(copy.mock.calls.length).toBeLessThan(1100); // each piece once, and the whole some ten times
+  });
+});
+
 describe('what a read leaves behind', () => {
   it.each<[string, Source, Record<string, string>]>([
     ['read whole', ending(['{"name":', '"Анна"}']), {}],
@@ -139,9 +228,10 @@ describe('what a read leaves behind', () => {
     await expect(readBodyText(requestOf(breaking(['{"na'])), BOUND)).rejects.toThrow('the connection is gone');
   });
 
-  // A silent sender's stream answers a cancel only when the connection goes —
-  // or fails it. Whoever stops reading must not wait for that, nor leave the
-  // failure to nobody.
+  // Whoever stops reading must not lean on the stream for it. A silent
+  // sender's stream answers a cancel only when the connection goes — or fails
+  // it; a reader with a read under way may throw when it is let go of; and
+  // what is thrown in a timer is the end of the process.
   it.each<[string, () => Promise<void>]>([
     ['never answers', () => new Promise<void>(() => {})],
     ['fails', () => Promise.reject(new Error('the connection is gone'))],
@@ -152,8 +242,19 @@ describe('what a read leaves behind', () => {
 
     const tooLong = outcomeOf(readBodyText(requestOf({ ...silent(['x'.repeat(BOUND + 1)]), cancel }), BOUND));
     await turns();
-    expect(tooLong.now()).toBeInstanceOf(Response);
-    expect((tooLong.now() as Response).status).toBe(413);
+    await expectRefusal(tooLong.now(), 413, 'PAYLOAD_TOO_LARGE', null);
+  });
+
+  it.each(['releaseLock', 'cancel'] as const)('a reader whose %s throws: the late refusal comes, and no error with it', async (stop) => {
+    const reader: Pick<ReadableStreamDefaultReader, 'releaseLock' | 'cancel'> = ReadableStreamDefaultReader.prototype;
+    jest.spyOn(reader, stop).mockImplementation(() => {
+      throw new TypeError('the reader has a read under way');
+    });
+    const read = outcomeOf(readBodyText(requestOf(silent(['{"na'])), BOUND));
+    await jest.advanceTimersByTimeAsync(15_000);
+    await turns();
+    jest.restoreAllMocks();
+    await expectLate(read.now());
   });
 
   it('a stream that breaks off after the refusal troubles no one', async () => {

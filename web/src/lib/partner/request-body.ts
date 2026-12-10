@@ -14,10 +14,12 @@ import { COOKIE_ACCESS, COOKIE_REFRESH } from '@/lib/auth/session';
  * to buffer bodies without bound, each for as long as Node waits for a
  * request.
  *
- * Every refusal here leaves the body unread, so it closes the connection as
- * well: otherwise Node keeps taking the rest of the body off the wire, and a
- * connection answered with 401 in 0.1 s was held 314 s more by a sender of a
- * byte a second, or of nothing (measured on `next start`, 10.12.2026).
+ * Of the refusals only the late one closes the connection: its sender is slow
+ * for certain, and would hold it for minutes yet (Node goes on taking the rest
+ * of a body off the wire — 314 s at a byte a second, measured on `next start`
+ * 10.12.2026). The others leave it open: the form of a partner whose session
+ * ran out may still be on its way, and a connection closed under it may take
+ * the answer along.
  */
 
 /**
@@ -50,9 +52,8 @@ export const MAX_ACCOUNT_BODY_BYTES = 4 * 1024;
  */
 export const BODY_DEADLINE_MS = 15_000;
 
-/** A refusal that leaves the body unread: the connection ends with it. */
-function refuse(code: string, status: number): Response {
-  return Response.json({ ok: false, code }, { status, headers: { Connection: 'close' } });
+function refuse(code: string, status: number, headers?: Record<string, string>): Response {
+  return Response.json({ ok: false, code }, { status, headers });
 }
 
 /** The request carries a session cookie the API could take (the access token, or the refresh one). */
@@ -78,53 +79,63 @@ export function refuseWithoutSession(request: Request): Response | null {
 }
 
 /**
+ * The pieces of a body put together, or the 413 once they pass `maxBytes`;
+ * once it `isOver`, no more of them are taken. One buffer takes them as they
+ * come, with room for as much again: kept as pieces, a body sent in single
+ * bytes took 130 to 190 times its size (measured on `next start`, 11.12.2026).
+ */
+async function gather(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  maxBytes: number,
+  isOver: () => boolean,
+): Promise<string | Response> {
+  let body = new Uint8Array(0);
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done || isOver()) break;
+    const end = size + value.byteLength;
+    if (end > maxBytes) return refuse('PAYLOAD_TOO_LARGE', 413);
+    if (end > body.byteLength) {
+      const roomier = new Uint8Array(Math.min(2 * end, maxBytes));
+      roomier.set(body);
+      body = roomier;
+    }
+    body.set(value, size);
+    size = end;
+  }
+  return new TextDecoder().decode(body.subarray(0, size));
+}
+
+/**
  * The body as text — or the refusal to answer with: 413 when it is longer
- * than `maxBytes`, by its Content-Length or as it streams (a body sent
- * without a length is read no further than the bound); 400 when it is not all
+ * than `maxBytes`, by its Content-Length or as it streams (whatever length
+ * it names, it is read no further than the bound); 400 when it is not all
  * here by the deadline. The late one has the code of a connection that failed
  * (NETWORK), which the islands have words for; not the status 408, on which a
  * browser sends the request again by itself. Throws when the body breaks off.
  */
 export async function readBodyText(request: Request, maxBytes: number): Promise<string | Response> {
-  const declared = Number(request.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > maxBytes) return refuse('PAYLOAD_TOO_LARGE', 413);
+  if (Number(request.headers.get('content-length')) > maxBytes) return refuse('PAYLOAD_TOO_LARGE', 413);
   const stream = request.body;
   if (!stream) {
     const text = await request.text();
     return new TextEncoder().encode(text).byteLength > maxBytes ? refuse('PAYLOAD_TOO_LARGE', 413) : text;
   }
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  let late = false;
-  // The reader lets go of the stream, which ends the read under way at once.
-  // Not a cancel: that waits for the source, and a silent sender's answers
-  // only when the connection is gone; and a source that closes the stream
-  // after a cancel throws outside any promise (undici 6, the fetch of Node
-  // 20.16 and up, closes a request's body in a microtask of its own).
-  const deadline = setTimeout(() => {
-    late = true;
-    reader.releaseLock();
-  }, BODY_DEADLINE_MS);
+  // At the deadline nothing is asked of the stream, it is only waited for no
+  // longer. A cancel waits for its source, and a silent sender's answers only
+  // when the connection is gone; and an error thrown in a timer is caught by
+  // no one, with one process serving the whole site.
+  let over = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(resolve, BODY_DEADLINE_MS, null);
+  });
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxBytes) return refuse('PAYLOAD_TOO_LARGE', 413);
-      chunks.push(value);
-    }
-  } catch (err) {
-    if (late) return refuse('NETWORK', 400);
-    throw err;
+    const read = await Promise.race([gather(stream.getReader(), maxBytes, () => over), late]);
+    return read ?? refuse('NETWORK', 400, { Connection: 'close' });
   } finally {
-    clearTimeout(deadline);
+    over = true;
+    clearTimeout(timer);
   }
-  const body = new Uint8Array(size);
-  let at = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  return new TextDecoder().decode(body);
 }

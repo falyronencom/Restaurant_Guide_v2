@@ -11,8 +11,9 @@
  */
 jest.mock('next/server', () => ({
   NextResponse: {
-    json: (body: unknown, init?: { status?: number }) => ({
+    json: (body: unknown, init?: { status?: number; headers?: Record<string, string> }) => ({
       status: init?.status ?? 200,
+      headers: new Headers(init?.headers),
       json: async () => body,
     }),
   },
@@ -636,30 +637,53 @@ describe('the card form\'s save and create, before and around their body (part �
  * The routes that read a body wait 15 s for the whole of it (finding 3 of
  * part Б, 10.12.2026; lib/partner/request-body.ts, the deadline itself —
  * request-body.test.ts). The partner on a connection this slow reads the
- * words of a failed connection (NETWORK — partner-errors.test.ts).
+ * words of a failed connection (NETWORK — partner-errors.test.ts). Of all the
+ * refusals this one alone closes the connection: a form sent by a partner
+ * whose session ran out may still be on its way when the 401 is given.
  */
-describe('a body that stalls on its way', () => {
+describe('a refused body and its connection', () => {
   afterEach(() => jest.useRealTimers());
 
-  it.each<[string, (request: Request) => Promise<Response>, jest.Mock]>([
+  const POSTS: Array<[string, (request: Request) => Promise<Response>, jest.Mock]> = [
     ['card form\'s save', (request) => updatePost(request, ctx('e9')), updateEstablishmentAction as jest.Mock],
     ['card form\'s create', (request) => createPost(request), createEstablishmentAction as jest.Mock],
     ['menu line\'s edit', (request) => menuItemUpdatePost(request, itemCtx('i9')), updateMenuItemAction as jest.Mock],
-  ])('the %s: refused at 15 s as a failed connection, nothing sent', async (_kind, post, operation) => {
+  ];
+  const OVER = 256 * 1024 + 1; // past the bound of every one of them
+
+  function requestOf(headers: Record<string, string>, body: string | ReadableStream<Uint8Array>): Request {
+    return new Request('http://localhost:3000/api/partner', { method: 'POST', headers, body, duplex: 'half' } as RequestInit);
+  }
+
+  it.each(POSTS)('the %s: without a session, too long, not JSON — refused, the connection left open', async (_kind, post, operation) => {
+    const refusals: Array<[string, Request, number, string]> = [
+      ['without a session', requestOf(SAME, '{}'), 401, 'NO_SESSION'],
+      ['too long by its length', requestOf({ ...SIGNED, 'content-length': String(OVER) }, '{}'), 413, 'PAYLOAD_TOO_LARGE'],
+      ['too long as it streams', requestOf(SIGNED, new Response('x'.repeat(OVER)).body!), 413, 'PAYLOAD_TOO_LARGE'],
+      ['not JSON', requestOf(SIGNED, '{"name":'), 400, 'BAD_REQUEST'],
+    ];
+    for (const [why, request, status, code] of refusals) {
+      const res = await post(request);
+      expect([why, res.status, await res.json(), res.headers.get('connection')]).toEqual([why, status, { ok: false, code }, null]);
+    }
+    expect(operation).not.toHaveBeenCalled();
+  });
+
+  it.each(POSTS)('the %s: stalled on its way — refused at 15 s as a failed connection, and closed', async (_kind, post, operation) => {
     jest.useFakeTimers();
-    const body = new ReadableStream<Uint8Array>({
+    const stalled = new ReadableStream<Uint8Array>({
       start: (controller) => controller.enqueue(new TextEncoder().encode('{"name":')),
     });
-    const init = { method: 'POST', headers: SIGNED, body, duplex: 'half' } as RequestInit;
     const answers: Response[] = [];
     const statuses = () => answers.map((res) => res.status);
-    void post(new Request('http://localhost:3000/api/partner', init)).then((res) => answers.push(res));
+    void post(requestOf(SIGNED, stalled)).then((res) => answers.push(res));
 
     await jest.advanceTimersByTimeAsync(14_000);
     expect(statuses()).toEqual([]);
     await jest.advanceTimersByTimeAsync(1_000);
     expect(statuses()).toEqual([400]);
     expect(await answers[0].json()).toEqual({ ok: false, code: 'NETWORK' });
+    expect(answers[0].headers.get('connection')).toBe('close');
     expect(operation).not.toHaveBeenCalled();
   });
 });
