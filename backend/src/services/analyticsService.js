@@ -33,7 +33,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
  *
  * At the limit a chart holds about 120 points, one a month.
  */
-export const MAX_PERIOD_DAYS = 3660;
+const MAX_PERIOD_DAYS = 3660;
 
 /**
  * Midnight of the calendar day the value falls on, in UTC.
@@ -94,8 +94,8 @@ const startOfUtcDay = (value, label) => {
  * @param {string} [from] - Custom range start (inclusive day)
  * @param {string} [to] - Custom range end (inclusive day)
  * @returns {{ startDate: Date, endDate: Date, prevStart: Date, prevEnd: Date }}
- * @throws {AppError} 400 INVALID_PERIOD — not a date, a start after the end, or
- *   a period longer than MAX_PERIOD_DAYS
+ * @throws {AppError} 400 INVALID_PERIOD — a bound that is not a date, a period
+ *   that runs backwards, or one longer than MAX_PERIOD_DAYS
  */
 export const parsePeriod = (period, from, to) => {
   let startDate, endDate;

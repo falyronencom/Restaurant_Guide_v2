@@ -131,7 +131,7 @@ describe.each(REQUESTS)('GET $path', (statistics) => {
   });
 });
 
-test('the refusal has the form of any other refusal of a period', async () => {
+test('the refusal has the form a period that runs backwards gets', async () => {
   const [statistics] = REQUESTS;
   const tooLong = await ask(statistics, A_DAY_MORE);
   const inverted = await ask(statistics, { from: '2026-08-10', to: '2026-08-01' });

@@ -171,8 +171,8 @@ describe('parsePeriod', () => {
     expect(result.prevStart.getTime()).toBeLessThan(result.prevEnd.getTime());
   });
 
-  // The longest period is 3660 days. A number, not the exported constant: a
-  // test that reads the limit from the code it checks agrees with any value.
+  // The longest period is 3660 days — written as a number here: a test that
+  // reads the limit from the code it checks agrees with any value.
 
   test.each([
     ['period code', ['3660d']],
@@ -185,8 +185,8 @@ describe('parsePeriod', () => {
   test.each([
     ['period code, a day more', ['3661d']],
     ['custom from/to, a day more', [undefined, '2016-01-01', '2026-01-08']],
-    // A start no Date can hold leaves the length NaN, which compares as
-    // «not longer» with any limit.
+    // A start no Date can hold leaves the length NaN — not longer than any
+    // limit.
     ['period code, beyond the calendar', ['999999999999999d']],
   ])('a longer period is refused: %s', (_label, args) => {
     expect(() => parsePeriod(...args)).toThrow(expect.objectContaining({
