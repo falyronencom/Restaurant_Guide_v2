@@ -41,7 +41,8 @@ class PartnerRegistrationProvider with ChangeNotifier {
     int initialStep = 0,
     PartnerRegistration? initialData,
   })  : _currentStep = initialStep,
-        _data = initialData ?? const PartnerRegistration();
+        _data = initialData ?? const PartnerRegistration(),
+        _saved = editMode ? initialData : null;
 
   /// Create PartnerRegistration from existing PartnerEstablishment data
   ///
@@ -657,6 +658,13 @@ class PartnerRegistrationProvider with ChangeNotifier {
   /// в созданную карточку и только потом отправляет её.
   String? _sentData;
 
+  /// Какой карточка лежит на сервере, насколько знает эта форма: с какой её
+  /// открыли на правку, а после удачного создания или сохранения — какой она
+  /// ушла. `null` — форма о сервере ничего не знает. По ней правка называет
+  /// виденные файлы и решает, слать ли обложку
+  /// ([PartnerRegistration.toUpdateJson]).
+  PartnerRegistration? _saved;
+
   /// Прошлая попытка создать карточку кончилась без ответа сервера: связь
   /// оборвалась, сервер не ответил или упал. Карточка при этом могла
   /// создаться, но её id приложение не узнало — повтор упрётся в то же
@@ -697,7 +705,8 @@ class PartnerRegistrationProvider with ChangeNotifier {
       return false;
     }
 
-    final data = jsonEncode(_data.toJson());
+    final sent = _data;
+    final data = jsonEncode(sent.toJson());
 
     _isSubmitting = true;
     _clearError();
@@ -706,16 +715,19 @@ class PartnerRegistrationProvider with ChangeNotifier {
     try {
       if (_createdId == null) {
         // Call API to create establishment (status: draft)
-        final result = await _establishmentsService.createEstablishment(_data);
+        final result = await _establishmentsService.createEstablishment(sent);
         _createdId = result.id;
         _sentData = data;
+        _saved = sent;
         _cardOnServer = true;
       } else if (data != _sentData) {
         await _establishmentsService.updateEstablishment(
           _createdId!,
-          _dataForPut(),
+          sent,
+          saved: _saved,
         );
         _sentData = data;
+        _saved = sent;
       }
 
       // Auto-submit for moderation (draft → pending)
@@ -773,24 +785,6 @@ class PartnerRegistrationProvider with ChangeNotifier {
     }
   }
 
-  /// Данные мастера для правки карточки (PUT): и только что созданной, и
-  /// открытой на правку из кабинета партнёра.
-  ///
-  /// На сервере PDF-меню лежит в той же корзине «меню», что и фото меню, а
-  /// правка оставляет в корзине ровно те ссылки, что пришли в `menu_photos`:
-  /// без ссылки на PDF она его удаляет, новую ссылку — прикладывает к
-  /// карточке. `menu_pdfs` — поле только создания, правка его не читает:
-  /// до 18.10.2026 PDF, добавленный при правке из кабинета, уходил этим
-  /// полем, загружался в облако, а к карточке не прикладывался. Поэтому PDF
-  /// едут вместе с фото меню — так же, как при правке с сайта.
-  PartnerRegistration _dataForPut() => _data.copyWith(
-        menuPhotos: [
-          ..._data.menuPhotos,
-          ..._data.menuPdfs.map((pdf) => pdf.url),
-        ],
-        menuPdfs: const [],
-      );
-
   /// Код отказа из конверта ошибки бэкенда (`{error: {code}}`), если сервер
   /// ответил.
   static String? _errorCodeOf(Object error) {
@@ -829,13 +823,21 @@ class PartnerRegistrationProvider with ChangeNotifier {
       return false;
     }
 
+    // Пока запрос в пути, партнёр может убрать ещё файл: виденным становится
+    // то, что ушло, а не то, что на экране к моменту ответа.
+    final sent = _data;
+
     _isSubmitting = true;
     _clearError();
     notifyListeners();
 
     try {
       await _establishmentsService.updateEstablishment(
-          establishmentId!, _dataForPut());
+        establishmentId!,
+        sent,
+        saved: _saved,
+      );
+      _saved = sent;
       _isSubmitting = false;
       notifyListeners();
       return true;
@@ -866,6 +868,7 @@ class PartnerRegistrationProvider with ChangeNotifier {
     // уже созданную.
     _createdId = null;
     _sentData = null;
+    _saved = null;
     _createOutcomeUnknown = false;
     _cardOnServer = false;
     _isSubmitting = false;

@@ -369,11 +369,17 @@ class EstablishmentsService {
   ///
   /// [id] - Establishment ID
   /// [data] - PartnerRegistration model with updated data
-  Future<void> updateEstablishment(String id, PartnerRegistration data) async {
+  /// [saved] - what the form knows to be stored on the server
+  /// (see [PartnerRegistration.toUpdateJson]); null - it knows nothing
+  Future<void> updateEstablishment(
+    String id,
+    PartnerRegistration data, {
+    required PartnerRegistration? saved,
+  }) async {
     try {
       final response = await _apiClient.put(
         '/api/v1/partner/establishments/$id',
-        data: data.toJson(),
+        data: data.toUpdateJson(saved: saved),
       );
 
       if (response.statusCode != 200) {

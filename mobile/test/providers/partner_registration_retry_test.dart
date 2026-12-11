@@ -280,14 +280,96 @@ void main() {
       ]);
       final body = wire.requests[mark].data as Map<String, dynamic>;
       expect(body['name'], 'Кофейня у реки');
-      // Правка оставляет в корзине меню ровно присланные ссылки: без ссылки
-      // на PDF сервер удалил бы его.
+      // Виденный файл, которого в списке нет, сервер удаляет: без ссылки на
+      // PDF он пропал бы с карточки.
       expect(body['menu_photos'], [
         'https://res.cloudinary.com/demo/image/upload/b.jpg',
         'https://res.cloudinary.com/demo/image/upload/menu_pdf/m.pdf',
       ]);
       expect(body.containsKey('menu_pdfs'), isFalse,
           reason: 'поле только создания; правка его не читает');
+    });
+
+    test(
+        'правки фото и меню между попытками: виденные — те, что ушли при '
+        'создании; обложка не уходит, пока её не сменили', () async {
+      final p = wizard();
+      faults['submit'] = _Fault.noConnection;
+      expect(await p.submit(), isFalse);
+
+      final create = wire.requests.first;
+      expect(create.method, 'POST');
+      final created = create.data as Map<String, dynamic>;
+      expect(created['primary_photo'],
+          'https://res.cloudinary.com/demo/image/upload/a.jpg');
+      expect(created.keys.where((field) => field.endsWith('_seen')), isEmpty,
+          reason: 'при создании на сервере ещё ничего нет');
+
+      p.removeMenuPhoto('https://res.cloudinary.com/demo/image/upload/b.jpg');
+      p.addMenuPhoto('https://res.cloudinary.com/demo/image/upload/c.jpg');
+      p.addInteriorPhoto('https://res.cloudinary.com/demo/image/upload/d.jpg');
+      // Первый повтор сервер отклоняет: ушедшее им виденным не становится.
+      faults['submit'] = _Fault.noConnection;
+      faults['update'] = _Fault.cityMismatch;
+      expect(await p.submit(), isFalse);
+
+      faults.clear();
+      final mark = wire.requests.length;
+      expect(await p.submit(), isTrue);
+      expect(requestsSince(mark), [
+        'PUT $_base/$_id',
+        'POST $_base/$_id/submit',
+      ]);
+
+      final body = wire.requests[mark].data as Map<String, dynamic>;
+      expect(body['menu_photos'], [
+        'https://res.cloudinary.com/demo/image/upload/c.jpg',
+        'https://res.cloudinary.com/demo/image/upload/menu_pdf/m.pdf',
+      ]);
+      expect(
+        body['menu_photos_seen'],
+        unorderedEquals([
+          'https://res.cloudinary.com/demo/image/upload/b.jpg',
+          'https://res.cloudinary.com/demo/image/upload/menu_pdf/m.pdf',
+        ]),
+      );
+      expect(body['interior_photos'], [
+        'https://res.cloudinary.com/demo/image/upload/a.jpg',
+        'https://res.cloudinary.com/demo/image/upload/d.jpg',
+      ]);
+      expect(body['interior_photos_seen'],
+          ['https://res.cloudinary.com/demo/image/upload/a.jpg']);
+      expect(body.containsKey('primary_photo'), isFalse);
+    });
+
+    test(
+        'правка между попытками сохранилась, а отправка снова нет: следующая '
+        'правка считает виденными файлы прошлой', () async {
+      final p = wizard();
+      faults['submit'] = _Fault.noConnection;
+      expect(await p.submit(), isFalse);
+
+      p.addMenuPhoto('https://res.cloudinary.com/demo/image/upload/c.jpg');
+      expect(await p.submit(), isFalse);
+
+      p.removeMenuPhoto('https://res.cloudinary.com/demo/image/upload/c.jpg');
+      faults.clear();
+      final mark = wire.requests.length;
+      expect(await p.submit(), isTrue);
+
+      final body = wire.requests[mark].data as Map<String, dynamic>;
+      expect(body['menu_photos'], [
+        'https://res.cloudinary.com/demo/image/upload/b.jpg',
+        'https://res.cloudinary.com/demo/image/upload/menu_pdf/m.pdf',
+      ]);
+      expect(
+        body['menu_photos_seen'],
+        unorderedEquals([
+          'https://res.cloudinary.com/demo/image/upload/b.jpg',
+          'https://res.cloudinary.com/demo/image/upload/c.jpg',
+          'https://res.cloudinary.com/demo/image/upload/menu_pdf/m.pdf',
+        ]),
+      );
     });
 
     test(

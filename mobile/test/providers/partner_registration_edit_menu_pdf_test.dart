@@ -15,11 +15,13 @@ import '../support/wire_stand.dart';
 ///
 /// Сервер здесь — маленькая модель production (`establishmentService.js`):
 /// карточка партнёра (GET) отдаёт всю корзину «меню» одним списком ссылок
-/// `menu_photos`; правка (PUT) приводит корзину к присланному `menu_photos` —
-/// удаляет ссылки, которых в списке нет, добавляет новые; поле `menu_pdfs`
-/// на правке не читает; PDF узнаёт по `.pdf` в конце ссылки. Без
-/// `menu_photos` в теле корзину не трогает. Провайдер, сервис и `ApiClient`
-/// исполняются целиком: подменён только транспорт.
+/// `menu_photos`; правка (PUT) сверяет корзину с присланным `menu_photos` и
+/// виденным формой `menu_photos_seen` — удаляет виденные ссылки, которых в
+/// списке нет, добавляет новые, которых форма не видела; без `menu_photos_seen`
+/// удаляет всё, чего в списке нет; поле `menu_pdfs` на правке не читает; PDF
+/// узнаёт по `.pdf` в конце ссылки. Без `menu_photos` в теле корзину не
+/// трогает. Провайдер, сервис и `ApiClient` исполняются целиком: подменён
+/// только транспорт.
 const _id = '11111111-2222-3333-4444-555555555555';
 const _card = '/api/v1/partner/establishments/$_id';
 
@@ -72,8 +74,19 @@ void main() {
     }
     if (o.method == 'PUT' && o.path == _card) {
       final body = o.data as Map<String, dynamic>;
-      final incoming = body['menu_photos'];
-      if (incoming is List) menu = incoming.cast<String>().toList();
+      final incoming = (body['menu_photos'] as List?)?.cast<String>();
+      final seen = (body['menu_photos_seen'] as List?)?.cast<String>();
+      if (incoming != null) {
+        menu = [
+          for (final link in menu)
+            if (incoming.contains(link) ||
+                (seen != null && !seen.contains(link)))
+              link,
+          for (final link in incoming)
+            if (!menu.contains(link) && !(seen ?? const []).contains(link))
+              link,
+        ];
+      }
       return jsonBody({
         'success': true,
         'data': {'establishment': cardJson()},
@@ -142,6 +155,18 @@ void main() {
 
     expect(lastPut()['name'], 'Кофейня у реки');
     expect(menu, [_menuPhoto, _oldPdf]);
+  });
+
+  test('пока правка открыта, с компьютера добавили файл и убрали PDF: '
+      'сохранение файл не стирает и PDF не возвращает', () async {
+    final p = await openMediaEdit();
+    const fromSite = '$_cloud/v3/establishments/temp/u1/menu/from_site';
+    menu = [_menuPhoto, fromSite];
+    p.addMenuPdf(_newPdf);
+
+    expect(await p.saveChanges(), isTrue);
+
+    expect(menu, [_menuPhoto, fromSite, _newPdfUrl]);
   });
 
   test('приложенный PDF открывается плиткой PDF с первой страницей, а не '
