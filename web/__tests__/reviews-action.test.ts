@@ -132,6 +132,27 @@ describe('createReviewAction — error mapping (never revalidates)', () => {
     );
   });
 
+  // The earlier review is another account's of the same person (a deleted
+  // one, or one on the same mailbox): the approved words, as a literal.
+  it('409 DUPLICATE_REVIEW with reason other_account — its own words; another reason — the usual ones', async () => {
+    createReviewMock.mockRejectedValueOnce(
+      new ApiError(409, 'Duplicate', 'DUPLICATE_REVIEW', { reason: 'other_account' }),
+    );
+    expect(await createReviewAction(INPUT)).toMatchObject({
+      ok: false,
+      code: 'DUPLICATE_REVIEW',
+      message: 'Вы уже оставляли отзыв этому заведению с другой учётной записи. '
+        + 'От одного человека принимается один отзыв. Если это ошибка, напишите нам: support@nirivio.by',
+    });
+
+    createReviewMock.mockRejectedValueOnce(
+      new ApiError(409, 'Duplicate', 'DUPLICATE_REVIEW', { reason: 'something_else' }),
+    );
+    expect(await createReviewAction(INPUT)).toMatchObject({
+      message: 'Вы уже оставили отзыв на это заведение.',
+    });
+  });
+
   it('maps 422 VALIDATION_ERROR details (array wire shape) to per-field Russian texts', async () => {
     // Real wire: the backend `validate` middleware emits `details` as an ARRAY
     // [{field, message, value}] (errorHandler.js:198), NOT a {field:[msgs]}
