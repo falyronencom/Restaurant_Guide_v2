@@ -26,9 +26,8 @@ import { assertSameOrigin } from '@/lib/partner/same-origin';
  * cookie, the token checked by the API (GET /auth/me, remembered for
  * SESSION_TTL_MS) and counted against the visitor's address there. Then an
  * hourly allowance per account, a bounded wait line, a bounded query and an
- * outbound call bounded in time. Until then anyone could call it, with a
- * query of any length, and the wait line grew without end. The assist stays
- * optional: without it the card takes the city centre.
+ * outbound call bounded in time. The assist stays optional: without it the
+ * card takes the city centre.
  *
  * Throttle, cache, allowances and the line are per-instance: on a
  * multi-instance deploy the aggregate rate may exceed 1 rps, acceptable for

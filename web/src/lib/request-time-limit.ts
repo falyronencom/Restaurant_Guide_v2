@@ -44,9 +44,20 @@ function isUpload({ method, url = '' }: IncomingMessage): boolean {
   return method === 'POST' && UPLOADS.some((upload) => upload.test(path));
 }
 
+/**
+ * What a request let go of breaks off with, for one who reads it. By its name
+ * Next keeps it out of the log, as it does an abort; where it logs aborts too
+ * (a form sent before its page came alive), it takes a line, not a stack.
+ */
+function tooLong(): Error {
+  return Object.assign(new Error('The request took too long to arrive.'), { name: 'AbortError', stack: undefined });
+}
+
 /** Puts the limit in place for the HTTP servers of this process; returns how to lift it, for the tests. */
 export function limitRequestTime(limitMs: number = REQUEST_TIME_LIMIT_MS): () => void {
   const known = new WeakSet<Server>();
+  /** The timer of the last request of each connection. */
+  const timers = new WeakMap<Socket, NodeJS.Timeout>();
   let reported = false;
 
   const onRequest = (message: unknown): void => {
@@ -58,10 +69,18 @@ export function limitRequestTime(limitMs: number = REQUEST_TIME_LIMIT_MS): () =>
           const timer = setTimeout(() => {
             // Of this request alone: the next one on the connection begins
             // when this one is complete.
-            if (!request.complete) socket.destroy();
+            if (request.complete) return;
+            socket.destroy();
+            request.destroy(tooLong());
           }, limitMs);
           timer.unref();
-          request.once('close', () => clearTimeout(timer));
+          // A route may close a request that is still on its way: it is over
+          // once it is all here, or its connection is gone.
+          request.once('close', () => {
+            if (request.complete) clearTimeout(timer);
+          });
+          if (!timers.has(socket)) socket.once('close', () => clearTimeout(timers.get(socket)));
+          timers.set(socket, timer);
         };
         if (isUpload(request)) response.once('finish', limit);
         else limit();

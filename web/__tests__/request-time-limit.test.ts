@@ -33,22 +33,35 @@ const pause = (ms: number) => new Promise((resolve) => realTimeout(resolve, ms))
 const BIG = { piece: Buffer.alloc(64 * 1024, 'x'), pieces: 1024 };
 let server: Server;
 let lift: () => void;
-/** The requests the server saw break off, by their addresses. */
+/** The requests the server saw break off, by their addresses, and the errors they did with — as a log has them. */
 let brokenOff: string[] = [];
 /** The last answer of `…/big`. */
 let bigAnswer: ServerResponse | undefined;
 
-/** `…unread…` — a route that leaves the body unread; the others read it all first. `…/late`, `…/big` — how they answer; `…held` — the test does. */
+/**
+ * `…unread…` — a route that leaves the body unread; `…begun…` — that answers when it has read a part of it, and closes
+ * it; the others read it all first. `…/late`, `…/big` — how they answer; `…held` — the test does.
+ */
 async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = req.url ?? '';
   if (url.endsWith('held')) return;
+  if (url.includes('begun')) {
+    const pieces = req[Symbol.asyncIterator]();
+    await pieces.next();
+    const answered = once(res, 'finish');
+    res.end('the end');
+    await answered;
+    await pieces.return?.();
+    return;
+  }
   if (!url.includes('unread')) {
     try {
       let size = 0;
       for await (const chunk of req) size += (chunk as Buffer).length;
       res.setHeader('x-body', size);
-    } catch {
-      brokenOff.push(url);
+    } catch (error) {
+      const { name, stack } = error as Error;
+      brokenOff.push(`${url}: ${stack ?? name}`);
       return;
     }
   }
@@ -169,7 +182,7 @@ describe('a request that is not all here by the limit', () => {
     clearInterval(going);
     expect(closedAfter).toBeGreaterThanOrEqual(AT_THE_LIMIT);
     expect(slow.answer).toBe('');
-    expect(brokenOff).toEqual(['/form']); // so it is for the route — as when a visitor leaves
+    expect(brokenOff).toEqual(['/form: AbortError']); // so it is for the route; Next does not log these
   });
 
   it('is let go at the limit — not before, not after', async () => {
@@ -187,6 +200,16 @@ describe('a request that is not all here by the limit', () => {
     const slow = sender(`${head('POST', path, 'Content-Length: 1000')}{"name":`);
     expect(await slow.answered('the end')).toMatch(/^HTTP\/1\.1 200 OK/);
     expect(await slow.closed()).toBeGreaterThanOrEqual(AT_THE_LIMIT);
+  });
+
+  it.each([
+    '/begun',
+    '/api/partner/media?begun',
+    '/api/partner/establishments/an-id/media?begun',
+  ])('a body its route is done with midway: the answer is there, the connection is closed all the same — %s', async (path) => {
+    const slow = sender(`${head('POST', path, 'Content-Length: 1000')}{"name":`);
+    expect(await slow.answered('the end')).toMatch(/^HTTP\/1\.1 200 OK/);
+    expect(await slow.closed()).toBeDefined();
   });
 });
 
@@ -219,17 +242,58 @@ describe('a request that is all here', () => {
     whole.send(`${head('POST', '/form', 'Content-Length: 4')}body`);
     expect(await whole.answered('the end')).toContain('x-body: 4');
   });
+});
+
+describe('no timer is left behind', () => {
+  /** Of the timers set in `act` for the limit, which are cleared. */
+  async function timersCleared(act: () => Promise<unknown>): Promise<boolean[]> {
+    const set = jest.spyOn(global, 'setTimeout');
+    const clear = jest.spyOn(global, 'clearTimeout');
+    await act();
+    const cleared = new Set(clear.mock.calls.map(([timer]) => timer));
+    return set.mock.calls.flatMap(([, ms], i) => (ms === LIMIT ? [cleared.has(set.mock.results[i].value)] : []));
+  }
+
+  it('by a request that is all here', async () => {
+    const whole = () => sender(`${head('POST', '/form', 'Content-Length: 4')}body`).answered('the end');
+    expect(await timersCleared(whole)).toEqual([true]);
+  });
+
+  it('by an upload that is all here when it is answered: there was none', async () => {
+    const whole = () => sender(`${head('POST', '/api/partner/media', 'Content-Length: 4')}body`).answered('the end');
+    expect(await timersCleared(whole)).toEqual([]);
+  });
 
   it.each([
-    ['an upload — it needs none', '/api/partner/media', 0],
-    ['any other', '/form', 1],
-  ])('leaves no timer behind: %s', async (_which, path, needed) => {
-    const set = jest.spyOn(global, 'setTimeout');
-    const cleared = jest.spyOn(global, 'clearTimeout');
-    await sender(`${head('POST', path, 'Content-Length: 4')}body`).answered('the end');
-    const timers = set.mock.calls.flatMap(([, ms], i) => (ms === LIMIT ? [set.mock.results[i].value] : []));
-    expect(timers).toHaveLength(needed);
-    for (const timer of timers) expect(cleared).toHaveBeenCalledWith(timer);
+    ['before the answer', '/form'],
+    ['after it', '/unread'],
+    ['after it, and the route was done with the request', '/begun'],
+  ])('by a visitor who leaves midway, %s', async (_when, path) => {
+    const leaving = async () => {
+      const visitor = sender(`${head('POST', '/form', 'Content-Length: 4')}body`);
+      await visitor.answered('the end');
+      visitor.answer = '';
+      const second = begun();
+      visitor.send(`${head('POST', path, 'Content-Length: 1000')}{"name":`);
+      const { connection } = await second;
+      if (path !== '/form') await visitor.answered('the end');
+      const gone = new Promise((resolve) => connection.once('close', resolve));
+      visitor.socket.destroy();
+      await gone;
+    };
+    expect(await timersCleared(leaving)).toEqual([true, true]);
+  });
+
+  it('nor is anything on the connection, by one request after another', async () => {
+    const request = begun();
+    const whole = sender(`${head('POST', '/form', 'Content-Length: 4')}body`);
+    const { connection } = await request;
+    await whole.answered('the end');
+    const listening = connection.listenerCount('close');
+    whole.answer = '';
+    whole.send(`${head('POST', '/form', 'Content-Length: 4')}body`);
+    await whole.answered('the end');
+    expect(connection.listenerCount('close')).toBe(listening);
   });
 });
 
@@ -256,7 +320,7 @@ describe('the uploads of the cabinet', () => {
     for (const { upload } of sent) expect(await upload.answered('the end')).toContain('x-body: 8');
   });
 
-  it.each(uploads)('take it until they are answered: then there is the limit for what is left of one — %s', async (path) => {
+  it.each(uploads)('but only until they are answered: what is left then has the limit — %s', async (path) => {
     takeTheClock();
     const request = begun();
     sender(`${head('POST', `${path}?held`, 'Content-Length: 8')}half`);
@@ -268,7 +332,7 @@ describe('the uploads of the cabinet', () => {
     expectClosedIn(LIMIT, connection);
   });
 
-  it.each(uploads)('answered midway and all here by the limit, leave the connection to the next one — %s', async (path) => {
+  it.each(uploads)('answered midway, and all here by then, leave the connection to the next one — %s', async (path) => {
     takeTheClock();
     const upload = sender(`${head('POST', `${path}?unread`, 'Content-Length: 8')}half`);
     await upload.answered('the end');

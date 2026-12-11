@@ -14,7 +14,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { connect } from 'node:net';
+import { createServer } from 'node:http';
+import { connect, type AddressInfo } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 
 const LIMIT = 1_000;
@@ -47,9 +48,12 @@ const FILES: Record<string, string> = {
   'src/app/layout.js': 'export default function Layout({ children }) { return <html><body>{children}</body></html>; }',
   'src/app/page.js': 'export default function Page() { return <p>the page</p>; }',
   'src/app/api/form/route.js': reads,
+  // As lib/partner/media-proxy.ts: a guest is refused, the rest is for the API to take or refuse.
   'src/app/api/partner/media/route.js': `export async function POST(request) {
-  if (!request.headers.has('cookie')) return new Response('no one', { status: 401 });
-  return new Response('took ' + (await request.arrayBuffer()).byteLength);
+  const authorization = request.headers.get('authorization');
+  if (!authorization) return new Response('no one', { status: 401 });
+  const api = await fetch(process.env.API_URL, { method: 'POST', headers: { authorization }, body: request.body, duplex: 'half' });
+  return new Response(await api.text(), { status: api.status });
 }`,
   'src/app/api/late/route.js': `export async function POST(request) {
   await request.text();
@@ -81,10 +85,24 @@ function next(...args: string[]): { process: ChildProcess; out: () => string } {
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+/** The API of the site: takes an upload whole, or refuses it by its head alone. */
+const api = createServer((req, res) => {
+  if (req.headers.authorization === 'refused') {
+    res.writeHead(403).end('not you');
+    return;
+  }
+  let size = 0;
+  req.on('data', (data) => { size += data.length; });
+  req.on('end', () => res.end(`took ${size}`));
+});
+
 let site: ChildProcess | undefined;
 let port = 0;
 
 beforeAll(async () => {
+  api.listen(0, '127.0.0.1');
+  await once(api, 'listening');
+  env.API_URL = `http://127.0.0.1:${(api.address() as AddressInfo).port}/`;
   rmSync(SITE, { recursive: true, force: true });
   for (const [file, text] of Object.entries(FILES)) {
     mkdirSync(dirname(join(SITE, file)), { recursive: true });
@@ -111,11 +129,13 @@ afterAll(async () => {
     site.kill('SIGKILL');
     await gone;
   }
+  api.closeAllConnections();
+  api.close();
   rmSync(SITE, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }, 30_000);
 
-/** Sends `pieces`, each LONG after the one before; what came, and when the connection was closed (ms from the first). */
-async function send(...pieces: string[]): Promise<{ answer: string; closedAfter: number | undefined }> {
+/** Sends `pieces`, each `gap` ms after the one before; what came, and when the connection was closed (ms from the first). */
+async function send(gap: number, ...pieces: string[]): Promise<{ answer: string; closedAfter: number | undefined }> {
   const socket = connect(port, '127.0.0.1');
   const began = performance.now();
   let answer = '';
@@ -124,7 +144,7 @@ async function send(...pieces: string[]): Promise<{ answer: string; closedAfter:
   socket.on('error', () => {}); // 'close' follows
   socket.on('close', () => { closedAfter = performance.now() - began; });
   for (const [i, piece] of pieces.entries()) {
-    if (i > 0) await pause(LONG);
+    if (i > 0) await pause(gap);
     if (closedAfter === undefined) socket.write(piece);
   }
   while (closedAfter === undefined && performance.now() - began < PATIENCE) await pause(20);
@@ -136,20 +156,30 @@ const request = (method: string, path: string, ...headers: string[]) =>
   [`${method} ${path} HTTP/1.1`, 'Host: localhost', ...headers, '', ''].join('\r\n');
 
 it('a request that is not all here by the limit is let go; all else is as it would be', async () => {
-  const [halfway, upload, refused, late, another] = await Promise.all([
-    send(`${request('POST', '/api/form', 'Content-Length: 8')}half`, 'half'),
-    send(`${request('POST', '/api/partner/media', 'Cookie: a=b', 'Content-Length: 8', 'Connection: close')}half`, 'half'),
-    send(`${request('POST', '/api/partner/media', 'Content-Length: 8')}half`, 'half'),
-    send(`${request('POST', '/api/late', 'Content-Length: 4', 'Connection: close')}body`),
-    send(request('GET', '/no/such/page', 'Connection: Upgrade', 'Upgrade: websocket')),
+  const [halfway, upload, late, another] = await Promise.all([
+    send(LONG, `${request('POST', '/api/form', 'Content-Length: 8')}half`, 'half'),
+    send(LONG, `${request('POST', '/api/partner/media', 'Authorization: taken', 'Content-Length: 8', 'Connection: close')}half`, 'half'),
+    send(LONG, `${request('POST', '/api/late', 'Content-Length: 4', 'Connection: close')}body`),
+    send(LONG, request('GET', '/no/such/page', 'Connection: Upgrade', 'Upgrade: websocket')),
   ]);
   expect(halfway.closedAfter).toBeGreaterThanOrEqual(LIMIT - 20);
   expect(halfway.answer).toBe('');
   expect(upload.answer).toContain('took 8');
-  expect(refused.answer).toMatch(/^HTTP\/1\.1 401 /);
-  expect(refused.closedAfter).toBeGreaterThanOrEqual(LIMIT - 20);
-  expect(refused.closedAfter).toBeLessThan(LONG);
   expect(late.answer).toContain('the first half, ');
   expect(late.answer).toContain('the end');
   expect(another).toEqual({ answer: '', closedAfter: expect.any(Number) });
+}, 40_000);
+
+it('an upload the site has refused is let go as any other request', async () => {
+  // A byte at a time: an idle connection would be closed by Node itself.
+  const bytes = Array<string>(LONG / 250).fill('x');
+  const refused = await Promise.all([
+    send(250, `${request('POST', '/api/partner/media', 'Content-Length: 1000')}x`, ...bytes),
+    send(250, `${request('POST', '/api/partner/media', 'Authorization: refused', 'Content-Length: 1000')}x`, ...bytes),
+  ]);
+  expect(refused.map(({ answer }) => answer.slice(0, 12))).toEqual(['HTTP/1.1 401', 'HTTP/1.1 403']);
+  for (const { closedAfter } of refused) {
+    expect(closedAfter).toBeGreaterThanOrEqual(LIMIT - 20);
+    expect(closedAfter).toBeLessThan(2 * LONG);
+  }
 }, 40_000);
