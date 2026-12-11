@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound, permanentRedirect } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { Suspense, cache } from 'react';
 
 import { ApiError } from '@/lib/api/types';
@@ -185,7 +185,7 @@ export default async function EstablishmentPage({
   // 1a. Whether the API is asked at all (getCachedVerdict above).
   const verdict = await getCachedVerdict(city, category, slug);
   if (verdict.kind === 'not-found') notFound();
-  if (verdict.kind === 'redirect') permanentRedirect(verdict.path);
+  if (verdict.kind === 'redirect') redirect(verdict.path);
 
   // 2. Fetch detail. ApiError 404 → notFound. Other errors propagate to
   //    error.tsx boundary.
@@ -199,22 +199,21 @@ export default async function EstablishmentPage({
   const { establishment } = detailResult;
 
   // 3. One address per card. The slug alone found it, so a known but foreign
-  //    city/category would open it as well — every such address redirects
-  //    permanently to the card's own, before menu and reviews are fetched.
-  //    (public)/loading.tsx streams this page, so the status is already 200
-  //    here (the reason notFound() answers 200 + noindex): Next sends the
-  //    redirect as <meta http-equiv="refresh" content="0;url=…"> plus a
-  //    client-side replace — checked on `next start`, 13.10.2026. Google reads
-  //    an instant meta refresh as a permanent redirect, Yandex as a temporary
-  //    one (its webmaster help, «Meta tags»); the response's canonical
-  //    (generateMetadata) names the same address for both.
+  //    city/category would open it as well — every such address redirects to
+  //    the card's own, before menu and reviews are fetched. Temporarily: a
+  //    browser keeps a permanent redirect for good, and a card that came back
+  //    to an address it had left would no longer open there. The response's
+  //    canonical (generateMetadata) names the own address too.
+  //    Since Next 16.4 the answer is a 307 with a Location (the page is
+  //    rendered whole before it is sent) — before, a 200 with an instant
+  //    <meta http-equiv="refresh">; checked on `next start`, 11.12.2026.
   //    The redirect is cached like the page (ISR, an hour) and nothing
   //    revalidates a card on edit: when a card's address changes (city, or
   //    its first category), the old and the new address can point at each
   //    other until the older cache entry expires.
   const address = establishmentAddress(establishment);
   if (address.path !== `/${city}/${category}/${slug}`) {
-    permanentRedirect(address.path);
+    redirect(address.path);
   }
 
   // 4. Parallel fetches: menu + reviews + metadata. The page is still useful

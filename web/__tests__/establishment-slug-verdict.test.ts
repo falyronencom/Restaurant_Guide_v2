@@ -7,7 +7,7 @@
  * come without a call for the card — in the body and in the metadata alike —
  * and the verdict is asked for the address as requested.
  */
-import { notFound, permanentRedirect } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 
 import EstablishmentPage, { generateMetadata } from '@/app/(public)/[city]/[category]/[slug]/page';
 import { getBySlug } from '@/lib/api/endpoints/establishments';
@@ -18,8 +18,11 @@ jest.mock('next/navigation', () => ({
   notFound: jest.fn(() => {
     throw new Error('NEXT_NOT_FOUND');
   }),
-  permanentRedirect: jest.fn(() => {
+  redirect: jest.fn(() => {
     throw new Error('NEXT_REDIRECT');
+  }),
+  permanentRedirect: jest.fn(() => {
+    throw new Error('a browser keeps a permanent redirect for good');
   }),
 }));
 jest.mock('@/lib/api/endpoints/establishments', () => ({
@@ -52,7 +55,7 @@ describe('a card under a foreign address, past the allowance', () => {
   it('the body redirects to the card\'s own address without asking for the card', async () => {
     await expect(EstablishmentPage({ params: P('grodno', 'bars', 'kofe-taym') })).rejects.toThrow('NEXT_REDIRECT');
 
-    expect(permanentRedirect).toHaveBeenCalledWith('/minsk/restaurants/kofe-taym');
+    expect(redirect).toHaveBeenCalledWith('/minsk/restaurants/kofe-taym');
     expect(verdict).toHaveBeenCalledWith('kofe-taym', '/grodno/bars/kofe-taym');
     expect(getBySlug).not.toHaveBeenCalled();
   });

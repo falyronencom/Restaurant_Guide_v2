@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound, permanentRedirect } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { cache } from 'react';
 
 import { ApiError } from '@/lib/api/types';
@@ -165,12 +165,12 @@ export default async function ReviewsPage({
   const { establishment } = detailResult;
 
   // 3. One address per card (as on the detail page): a known but foreign
-  //    city/category redirects permanently to the card's own /reviews, on the
-  //    same page of the list.
+  //    city/category redirects — temporarily — to the card's own /reviews, on
+  //    the same page of the list.
   const address = establishmentAddress(establishment);
   const reviewsPath = `${address.path}/reviews`;
   if (address.path !== `/${city}/${category}/${slug}`) {
-    permanentRedirect(page > 1 ? `${reviewsPath}?page=${page}` : reviewsPath);
+    redirect(page > 1 ? `${reviewsPath}?page=${page}` : reviewsPath);
   }
 
   // 4. Paginated reviews + display metadata. A reviews failure is `null`, not

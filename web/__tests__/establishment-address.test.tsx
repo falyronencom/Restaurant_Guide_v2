@@ -16,8 +16,10 @@
  *      card itself (establishmentAddress). A card whose city/category sits
  *      outside the URL canon takes the fallbacks most of the site's links
  *      already use (minsk / restaurants), so it still has exactly one address.
- *   2. A known but foreign city/category → permanentRedirect to that address,
- *      before menu and reviews are fetched; the reviews page keeps its ?page.
+ *   2. A known but foreign city/category → redirect to that address, before menu
+ *      and reviews are fetched; the reviews page keeps its ?page. The redirect
+ *      is temporary: a browser keeps a permanent one for good, and a card that
+ *      came back to an address it had left would no longer open there.
  *   3. canonical comes from the card, never from the request; when the card
  *      cannot be loaded there is no canonical at all.
  *   4. An unknown city/category is still notFound(), not a redirect: only a
@@ -29,7 +31,7 @@
  * server actions (next/cache → TextEncoder, absent in jsdom). Distinct slugs
  * per test keep each test's card its own.
  */
-import { notFound, permanentRedirect } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 
 import EstablishmentPage, {
   generateMetadata as generateDetailMetadata,
@@ -49,14 +51,17 @@ import {
 } from '@/lib/api/endpoints/metadata';
 import { ApiError } from '@/lib/api/types';
 
-// notFound() / permanentRedirect() throw in real Next to halt rendering —
+// notFound() / redirect() throw in real Next to halt rendering —
 // mirror that so both branches are observable as rejections.
 jest.mock('next/navigation', () => ({
   notFound: jest.fn(() => {
     throw new Error('NEXT_NOT_FOUND');
   }),
-  permanentRedirect: jest.fn(() => {
+  redirect: jest.fn(() => {
     throw new Error('NEXT_REDIRECT');
+  }),
+  permanentRedirect: jest.fn(() => {
+    throw new Error('a browser keeps a permanent redirect for good');
   }),
 }));
 
@@ -170,18 +175,18 @@ describe('establishment page — one address per card', () => {
     });
 
     expect(ui).toBeTruthy();
-    expect(permanentRedirect).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
     expect(notFound).not.toHaveBeenCalled();
   });
 
-  it('redirects permanently from a foreign category to the card’s own address', async () => {
+  it('redirects temporarily from a foreign category to the card’s own address', async () => {
     serve(card('foreign-category'));
 
     await expect(
       EstablishmentPage({ params: P('minsk', 'bars', 'foreign-category') }),
     ).rejects.toThrow('NEXT_REDIRECT');
 
-    expect(permanentRedirect).toHaveBeenCalledWith(
+    expect(redirect).toHaveBeenCalledWith(
       '/minsk/restaurants/foreign-category',
     );
     // The redirect costs one backend call, not three.
@@ -189,14 +194,14 @@ describe('establishment page — one address per card', () => {
     expect(getReviews).not.toHaveBeenCalled();
   });
 
-  it('redirects permanently from a foreign city', async () => {
+  it('redirects temporarily from a foreign city', async () => {
     serve(card('foreign-city'));
 
     await expect(
       EstablishmentPage({ params: P('grodno', 'restaurants', 'foreign-city') }),
     ).rejects.toThrow('NEXT_REDIRECT');
 
-    expect(permanentRedirect).toHaveBeenCalledWith(
+    expect(redirect).toHaveBeenCalledWith(
       '/minsk/restaurants/foreign-city',
     );
   });
@@ -210,7 +215,7 @@ describe('establishment page — one address per card', () => {
 
     // The gate runs before the card is looked up, as it did before.
     expect(getBySlug).not.toHaveBeenCalled();
-    expect(permanentRedirect).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
   });
 
   // Rule 4 names both halves of the address: an unknown CITY is a 404 too.
@@ -222,7 +227,7 @@ describe('establishment page — one address per card', () => {
     ).rejects.toThrow('NEXT_NOT_FOUND');
 
     expect(getBySlug).not.toHaveBeenCalled();
-    expect(permanentRedirect).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
   });
 
   it('sends a card outside the URL canon to the fallback address', async () => {
@@ -232,7 +237,7 @@ describe('establishment page — one address per card', () => {
       EstablishmentPage({ params: P('grodno', 'bars', 'legacy-card') }),
     ).rejects.toThrow('NEXT_REDIRECT');
 
-    expect(permanentRedirect).toHaveBeenCalledWith(
+    expect(redirect).toHaveBeenCalledWith(
       '/minsk/restaurants/legacy-card',
     );
   });
@@ -245,7 +250,7 @@ describe('establishment page — one address per card', () => {
     });
 
     expect(ui).toBeTruthy();
-    expect(permanentRedirect).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
   });
 });
 
@@ -314,7 +319,7 @@ describe('reviews page — one address per card', () => {
     });
 
     expect(ui).toBeTruthy();
-    expect(permanentRedirect).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
   });
 
   it('redirects from a foreign category to the card’s own /reviews', async () => {
@@ -327,7 +332,7 @@ describe('reviews page — one address per card', () => {
       }),
     ).rejects.toThrow('NEXT_REDIRECT');
 
-    expect(permanentRedirect).toHaveBeenCalledWith(
+    expect(redirect).toHaveBeenCalledWith(
       '/minsk/restaurants/reviews-foreign/reviews',
     );
     expect(getReviews).not.toHaveBeenCalled();
@@ -343,7 +348,7 @@ describe('reviews page — one address per card', () => {
       }),
     ).rejects.toThrow('NEXT_REDIRECT');
 
-    expect(permanentRedirect).toHaveBeenCalledWith(
+    expect(redirect).toHaveBeenCalledWith(
       '/minsk/restaurants/reviews-paged/reviews?page=3',
     );
   });
