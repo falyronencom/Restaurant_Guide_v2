@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import { Suspense, cache } from 'react';
 
 import { ApiError } from '@/lib/api/types';
@@ -37,6 +37,7 @@ import { Gallery } from '@/components/establishment/Gallery';
 import { InfoCard } from '@/components/establishment/InfoCard';
 import { Location as LocationSection } from '@/components/establishment/Location';
 import { MenuBlock } from '@/components/establishment/MenuBlock';
+import { MovedTo } from '@/components/establishment/MovedTo';
 import { PromotionBanner } from '@/components/establishment/PromotionBanner';
 import { RestaurantSchema } from '@/components/establishment/RestaurantSchema';
 import { ReviewCarousel } from '@/components/establishment/ReviewCarousel';
@@ -185,7 +186,7 @@ export default async function EstablishmentPage({
   // 1a. Whether the API is asked at all (getCachedVerdict above).
   const verdict = await getCachedVerdict(city, category, slug);
   if (verdict.kind === 'not-found') notFound();
-  if (verdict.kind === 'redirect') redirect(verdict.path);
+  if (verdict.kind === 'redirect') return <MovedTo path={verdict.path} />;
 
   // 2. Fetch detail. ApiError 404 → notFound. Other errors propagate to
   //    error.tsx boundary.
@@ -199,21 +200,19 @@ export default async function EstablishmentPage({
   const { establishment } = detailResult;
 
   // 3. One address per card. The slug alone found it, so a known but foreign
-  //    city/category would open it as well — every such address redirects to
-  //    the card's own, before menu and reviews are fetched. Temporarily: a
-  //    browser keeps a permanent redirect for good, and a card that came back
-  //    to an address it had left would no longer open there. The response's
-  //    canonical (generateMetadata) names the own address too.
-  //    Since Next 16.4 the answer is a 307 with a Location (the page is
-  //    rendered whole before it is sent) — before, a 200 with an instant
-  //    <meta http-equiv="refresh">; checked on `next start`, 11.12.2026.
-  //    The redirect is cached like the page (ISR, an hour) and nothing
+  //    city/category would open it as well — every such address sends the
+  //    visitor on to the card's own (MovedTo), before menu and reviews are
+  //    fetched: a 200 with an instant <meta http-equiv="refresh"> plus a
+  //    client-side replace. Google reads that as a permanent redirect, Yandex
+  //    as a temporary one (its webmaster help, «Meta tags»); the response's
+  //    canonical (generateMetadata) names the same address for both.
+  //    The answer is cached like the page (ISR, an hour) and nothing
   //    revalidates a card on edit: when a card's address changes (city, or
   //    its first category), the old and the new address can point at each
   //    other until the older cache entry expires.
   const address = establishmentAddress(establishment);
   if (address.path !== `/${city}/${category}/${slug}`) {
-    redirect(address.path);
+    return <MovedTo path={address.path} />;
   }
 
   // 4. Parallel fetches: menu + reviews + metadata. The page is still useful

@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import { cache } from 'react';
 
 import { ApiError } from '@/lib/api/types';
@@ -12,6 +12,7 @@ import {
   validateCitySlug,
 } from '@/lib/api/endpoints/metadata';
 import { CatalogPagination } from '@/components/catalog/CatalogPagination';
+import { MovedTo } from '@/components/establishment/MovedTo';
 import { ReviewCard } from '@/components/establishment/ReviewCard';
 import { ReviewSchema } from '@/components/establishment/ReviewSchema';
 import { ReviewsRetry } from '@/components/establishment/ReviewsRetry';
@@ -165,12 +166,12 @@ export default async function ReviewsPage({
   const { establishment } = detailResult;
 
   // 3. One address per card (as on the detail page): a known but foreign
-  //    city/category redirects — temporarily — to the card's own /reviews, on
-  //    the same page of the list.
+  //    city/category sends the visitor on to the card's own /reviews, on the
+  //    same page of the list.
   const address = establishmentAddress(establishment);
   const reviewsPath = `${address.path}/reviews`;
   if (address.path !== `/${city}/${category}/${slug}`) {
-    redirect(page > 1 ? `${reviewsPath}?page=${page}` : reviewsPath);
+    return <MovedTo path={page > 1 ? `${reviewsPath}?page=${page}` : reviewsPath} />;
   }
 
   // 4. Paginated reviews + display metadata. A reviews failure is `null`, not
