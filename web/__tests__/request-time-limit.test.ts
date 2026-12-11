@@ -26,7 +26,8 @@ const LONG = 3 * LIMIT;
 const PATIENCE = 3_000;
 jest.setTimeout(20_000);
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const realTimeout = setTimeout;
+const pause = (ms: number) => new Promise((resolve) => realTimeout(resolve, ms));
 
 /** More than the connection itself takes in, with nobody reading at the other end. */
 const BIG = { piece: Buffer.alloc(64 * 1024, 'x'), pieces: 1024 };
@@ -37,10 +38,11 @@ let brokenOff: string[] = [];
 /** The last answer of `…/big`. */
 let bigAnswer: ServerResponse | undefined;
 
-/** `/unread…` — a route that leaves the body unread; the others read it all first. `…/late`, `…/big` — how they answer. */
+/** `…unread…` — a route that leaves the body unread; the others read it all first. `…/late`, `…/big` — how they answer; `…held` — the test does. */
 async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = req.url ?? '';
-  if (!url.startsWith('/unread')) {
+  if (url.endsWith('held')) return;
+  if (!url.includes('unread')) {
     try {
       let size = 0;
       for await (const chunk of req) size += (chunk as Buffer).length;
@@ -66,7 +68,7 @@ beforeAll(async () => {
   lift = limitRequestTime(LIMIT);
   server = createServer((req, res) => void route(req, res));
   server.keepAliveTimeout = 60_000; // Node's own 5 s would close an idle connection within a test
-  server.on('upgrade', () => {}); // `next start` has one that leaves the connection be
+  server.on('upgrade', () => {}); // `next start` has one too
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
 });
@@ -80,6 +82,7 @@ afterAll(async () => {
 const opened: Socket[] = [];
 
 afterEach(() => {
+  jest.useRealTimers();
   jest.restoreAllMocks();
   for (const socket of opened.splice(0)) socket.destroy();
   brokenOff = [];
@@ -130,6 +133,27 @@ const head = (method: string, path: string, ...headers: string[]) =>
 /** A timer may be a little early by another clock. */
 const AT_THE_LIMIT = LIMIT - 5;
 
+/** The limit's timer goes by the test from now on — exactly, however busy the machine; all else goes on by itself. */
+function takeTheClock(): void {
+  jest.useFakeTimers({
+    doNotFake: ['Date', 'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval'],
+  });
+}
+
+/** The next request to begin, as the server has it. */
+async function begun(): Promise<{ connection: Socket; answer: ServerResponse }> {
+  const [req, answer] = (await once(server, 'request')) as [IncomingMessage, ServerResponse];
+  return { connection: req.socket, answer };
+}
+
+/** Open until `ms` from now by the clock taken, and closed then. */
+function expectClosedIn(ms: number, connection: Socket): void {
+  jest.advanceTimersByTime(ms - 1);
+  expect(connection.destroyed).toBe(false);
+  jest.advanceTimersByTime(1);
+  expect(connection.destroyed).toBe(true);
+}
+
 describe('a request that is not all here by the limit', () => {
   it.each<[string, string, string | undefined]>([
     ['nothing of its body', head('POST', '/form', 'Content-Length: 1000'), undefined],
@@ -148,8 +172,19 @@ describe('a request that is not all here by the limit', () => {
     expect(brokenOff).toEqual(['/form']); // so it is for the route — as when a visitor leaves
   });
 
-  it('a body its route leaves unread: the answer is there, the connection is closed all the same', async () => {
-    const slow = sender(`${head('POST', '/unread', 'Content-Length: 1000')}{"name":`);
+  it('is let go at the limit — not before, not after', async () => {
+    takeTheClock();
+    const request = begun();
+    sender(`${head('POST', '/form', 'Content-Length: 1000')}{"name":`);
+    expectClosedIn(LIMIT, (await request).connection);
+  });
+
+  it.each([
+    '/unread',
+    '/api/partner/media?unread',
+    '/api/partner/establishments/an-id/media?unread',
+  ])('a body its route leaves unread: the answer is there, the connection is closed all the same — %s', async (path) => {
+    const slow = sender(`${head('POST', path, 'Content-Length: 1000')}{"name":`);
     expect(await slow.answered('the end')).toMatch(/^HTTP\/1\.1 200 OK/);
     expect(await slow.closed()).toBeGreaterThanOrEqual(AT_THE_LIMIT);
   });
@@ -185,13 +220,16 @@ describe('a request that is all here', () => {
     expect(await whole.answered('the end')).toContain('x-body: 4');
   });
 
-  it('leaves no timer behind', async () => {
+  it.each([
+    ['an upload — it needs none', '/api/partner/media', 0],
+    ['any other', '/form', 1],
+  ])('leaves no timer behind: %s', async (_which, path, needed) => {
     const set = jest.spyOn(global, 'setTimeout');
     const cleared = jest.spyOn(global, 'clearTimeout');
-    await sender(`${head('POST', '/form', 'Content-Length: 4')}body`).answered('the end');
+    await sender(`${head('POST', path, 'Content-Length: 4')}body`).answered('the end');
     const timers = set.mock.calls.flatMap(([, ms], i) => (ms === LIMIT ? [set.mock.results[i].value] : []));
-    expect(timers).toHaveLength(1);
-    expect(cleared).toHaveBeenCalledWith(timers[0]);
+    expect(timers).toHaveLength(needed);
+    for (const timer of timers) expect(cleared).toHaveBeenCalledWith(timer);
   });
 });
 
@@ -216,6 +254,33 @@ describe('the uploads of the cabinet', () => {
     expect(sent.filter(({ upload }) => upload.closedAfter !== undefined).map(({ path }) => path)).toEqual([]);
     for (const { upload } of sent) upload.send('half');
     for (const { upload } of sent) expect(await upload.answered('the end')).toContain('x-body: 8');
+  });
+
+  it.each(uploads)('take it until they are answered: then there is the limit for what is left of one — %s', async (path) => {
+    takeTheClock();
+    const request = begun();
+    sender(`${head('POST', `${path}?held`, 'Content-Length: 8')}half`);
+    const { connection, answer } = await request;
+    jest.advanceTimersByTime(10 * LIMIT);
+    const answered = once(answer, 'finish');
+    answer.end('the end');
+    await answered;
+    expectClosedIn(LIMIT, connection);
+  });
+
+  it.each(uploads)('answered midway and all here by the limit, leave the connection to the next one — %s', async (path) => {
+    takeTheClock();
+    const upload = sender(`${head('POST', `${path}?unread`, 'Content-Length: 8')}half`);
+    await upload.answered('the end');
+    jest.advanceTimersByTime(LIMIT - 1);
+    upload.answer = '';
+    const next = begun();
+    upload.send(`half${head('POST', path, 'Content-Length: 8')}half`);
+    const { connection } = await next;
+    jest.advanceTimersByTime(10 * LIMIT);
+    expect(connection.destroyed).toBe(false);
+    upload.send('half');
+    expect(await upload.answered('the end')).toContain('x-body: 8');
   });
 
   it('and nothing else does', async () => {

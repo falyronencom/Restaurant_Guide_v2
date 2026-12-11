@@ -7,10 +7,9 @@
  * a site of a few addresses with our instrumentation.ts and the limit cut to
  * LIMIT.
  *
- * Without the limit the site works no worse, so nothing else would tell that
- * a new Next no longer calls register() as the site starts, no longer takes
- * requests with Node's HTTP server or takes them in another process — or that
- * a new Node no longer tells of a request it begins.
+ * Nothing else tells that a new Next no longer calls register() as the site
+ * starts, no longer takes requests with Node's HTTP server or takes them in
+ * another process — or that a new Node no longer tells of a request it begins.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -48,7 +47,10 @@ const FILES: Record<string, string> = {
   'src/app/layout.js': 'export default function Layout({ children }) { return <html><body>{children}</body></html>; }',
   'src/app/page.js': 'export default function Page() { return <p>the page</p>; }',
   'src/app/api/form/route.js': reads,
-  'src/app/api/partner/media/route.js': reads,
+  'src/app/api/partner/media/route.js': `export async function POST(request) {
+  if (!request.headers.has('cookie')) return new Response('no one', { status: 401 });
+  return new Response('took ' + (await request.arrayBuffer()).byteLength);
+}`,
   'src/app/api/late/route.js': `export async function POST(request) {
   await request.text();
   return new Response(new ReadableStream({
@@ -134,15 +136,19 @@ const request = (method: string, path: string, ...headers: string[]) =>
   [`${method} ${path} HTTP/1.1`, 'Host: localhost', ...headers, '', ''].join('\r\n');
 
 it('a request that is not all here by the limit is let go; all else is as it would be', async () => {
-  const [halfway, upload, late, another] = await Promise.all([
+  const [halfway, upload, refused, late, another] = await Promise.all([
     send(`${request('POST', '/api/form', 'Content-Length: 8')}half`, 'half'),
-    send(`${request('POST', '/api/partner/media', 'Content-Length: 8', 'Connection: close')}half`, 'half'),
+    send(`${request('POST', '/api/partner/media', 'Cookie: a=b', 'Content-Length: 8', 'Connection: close')}half`, 'half'),
+    send(`${request('POST', '/api/partner/media', 'Content-Length: 8')}half`, 'half'),
     send(`${request('POST', '/api/late', 'Content-Length: 4', 'Connection: close')}body`),
     send(request('GET', '/no/such/page', 'Connection: Upgrade', 'Upgrade: websocket')),
   ]);
   expect(halfway.closedAfter).toBeGreaterThanOrEqual(LIMIT - 20);
   expect(halfway.answer).toBe('');
   expect(upload.answer).toContain('took 8');
+  expect(refused.answer).toMatch(/^HTTP\/1\.1 401 /);
+  expect(refused.closedAfter).toBeGreaterThanOrEqual(LIMIT - 20);
+  expect(refused.closedAfter).toBeLessThan(LONG);
   expect(late.answer).toContain('the first half, ');
   expect(late.answer).toContain('the end');
   expect(another).toEqual({ answer: '', closedAfter: expect.any(Number) });

@@ -1,13 +1,13 @@
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import type { IncomingMessage, Server } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 
 /*
- * How long a request may take to arrive. Node gives every request 300 s, and
- * `next start` has no setting for it; only the partner's photos and menu need
- * that long. Any other request whose body is not all here in
+ * How long a request may take to arrive. One whose body is not all here in
  * REQUEST_TIME_LIMIT_MS is let go: its connection is closed, and to Next it is
- * as if the visitor had left midway.
+ * as if the visitor had left midway. The partner's photos and menu take as
+ * long as Node gives any request, 300 s — until the site answers: from then on
+ * what is left of one has REQUEST_TIME_LIMIT_MS too.
  *
  * - Only the arrival is timed. Once a request is all here, its answer takes as
  *   long as it takes — to make, to send, to be read.
@@ -25,14 +25,14 @@ import type { Socket } from 'node:net';
  */
 export const REQUEST_TIME_LIMIT_MS = 30_000;
 
-/** Left to Node's 300 s: the addresses of proxyMediaUpload (lib/partner/media-proxy.ts). */
+/** What takes its time until it is answered: the addresses of proxyMediaUpload (lib/partner/media-proxy.ts). */
 const UPLOADS = [
   /^\/api\/partner\/media$/,
   /^\/api\/partner\/establishments\/[^/]+\/media$/,
 ];
 
 const REQUEST_BEGUN = 'http.server.request.start';
-type RequestBegun = { request: IncomingMessage; server: Server; socket: Socket };
+type RequestBegun = { request: IncomingMessage; response: ServerResponse; server: Server; socket: Socket };
 
 /** By HTTP: with neither header a request has no body, and is all here already. */
 function hasBody({ headers }: IncomingMessage): boolean {
@@ -51,19 +51,25 @@ export function limitRequestTime(limitMs: number = REQUEST_TIME_LIMIT_MS): () =>
 
   const onRequest = (message: unknown): void => {
     try {
-      const { request, server, socket } = message as RequestBegun;
-      if (hasBody(request) && !isUpload(request)) {
-        const timer = setTimeout(() => {
-          if (!request.complete) socket.destroy();
-        }, limitMs);
-        timer.unref();
-        request.once('close', () => clearTimeout(timer));
+      const { request, response, server, socket } = message as RequestBegun;
+      if (hasBody(request)) {
+        const limit = (): void => {
+          if (request.complete) return;
+          const timer = setTimeout(() => {
+            // Of this request alone: the next one on the connection begins
+            // when this one is complete.
+            if (!request.complete) socket.destroy();
+          }, limitMs);
+          timer.unref();
+          request.once('close', () => clearTimeout(timer));
+        };
+        if (isUpload(request)) response.once('finish', limit);
+        else limit();
       }
       if (!known.has(server)) {
         known.add(server);
-        // The site speaks HTTP only. A connection that asks to go on in
-        // another protocol is past every limit of Node's, and `next start`
-        // leaves it to a server of one's own — which the site has not.
+        // The site speaks HTTP only: a connection that asks to go on in
+        // another protocol is closed.
         server.on('upgrade', (_request, connection) => {
           connection.destroy();
         });
