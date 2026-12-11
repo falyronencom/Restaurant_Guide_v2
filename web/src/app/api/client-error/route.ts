@@ -1,3 +1,4 @@
+import { readBodyText } from '@/lib/partner/request-body';
 import { assertSameOrigin } from '@/lib/partner/same-origin';
 
 /*
@@ -55,12 +56,12 @@ function cappedString(value: unknown, cap: number): string | undefined {
 }
 
 /*
- * request.json() buffers the whole body BEFORE the field caps run, and the
- * call asks for no session cookie (a guest's browser reports its errors too)
- * — so cap via Content-Length first. A
- * browser fetch with a string body always sends Content-Length (keepalive
- * even requires a known length); absent/non-numeric means a hand-rolled
- * chunked request — reject rather than buffer it. NB: Number(null) is 0,
+ * The whole body is read BEFORE the field caps run, and the call asks for no
+ * session cookie (a guest's browser reports its errors too) — so cap via
+ * Content-Length first. A browser fetch with a string body always sends
+ * Content-Length (keepalive even requires a known length); absent/non-numeric
+ * means a hand-rolled chunked request — reject rather than buffer it. And it
+ * is waited for 15 s (lib/partner/request-body.ts). NB: Number(null) is 0,
  * hence the explicit null/format check, not a bare Number() coercion.
  */
 const MAX_BODY_BYTES = 32_768;
@@ -82,7 +83,14 @@ export async function POST(request: Request): Promise<Response> {
 
   let body: unknown;
   try {
-    body = await request.json();
+    const text = await readBodyText(request, MAX_BODY_BYTES);
+    if (typeof text !== 'string') {
+      // Not all here in time — refused as the other routes refuse it, but for
+      // the words: no one reads this call's answer.
+      const connection = text.headers.get('connection');
+      return new Response(null, { status: text.status, headers: connection ? { connection } : {} });
+    }
+    body = JSON.parse(text);
   } catch {
     return new Response(null, { status: 400 });
   }

@@ -6,7 +6,8 @@
  * посторонних», point 4, 03.11.2026). Nominatim response parsing, and who may
  * ask and how much: a same-origin POST with a session the API accepts, a
  * bounded query, an hourly allowance per account, a bounded wait line, one
- * outbound call for the same address asked at once, failures not cached.
+ * outbound call for the same address asked at once, failures not cached; how
+ * long the body is waited for (11.12.2026).
  * Node env: the same-origin guard's 403 is a real Response; NextResponse.json
  * is stubbed; the session cookie and the API are mocked.
  */
@@ -40,9 +41,27 @@ function req(
 ): Request {
   return {
     headers: { get: (k: string) => headers[k.toLowerCase() as keyof typeof headers] ?? null },
-    json: async () => ({ q }),
+    body: null,
+    text: async () => JSON.stringify({ q }),
     signal,
   } as unknown as Request;
+}
+
+/** A request whose body comes in `pieces`, and then ends, breaks off or falls silent. */
+function streamed(pieces: string[], then: 'end' | 'break' | 'silence'): Request {
+  const left = [...pieces];
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const piece = left.shift();
+      if (piece !== undefined) controller.enqueue(new TextEncoder().encode(piece));
+      else if (then === 'end') controller.close();
+      else if (then === 'break') controller.error(new Error('the connection is gone'));
+      else return new Promise<void>(() => {});
+      return undefined;
+    },
+  });
+  const init = { method: 'POST', headers: SAME, body, duplex: 'half' };
+  return new Request('http://localhost:3000/api/geocode', init as RequestInit);
 }
 
 const okRows = (rows: unknown[]) => ({ ok: true, json: async () => rows });
@@ -163,6 +182,42 @@ describe('the query', () => {
 
     expect([res.status, (await res.json()).code]).toEqual([400, 'TOO_LONG']);
     expect(mockApi).not.toHaveBeenCalled();
+  });
+});
+
+describe('the body', () => {
+  it('in pieces is the query whole', async () => {
+    const res = await POST(streamed(['{"q":"Минск ', 'Независимости 1"}'], 'end'));
+
+    expect((await res.json()).result).toMatchObject({ lat: 53.9 });
+    expect(nominatim.mock.calls[0][0]).toContain(encodeURIComponent('Минск Независимости 1'));
+  });
+
+  it.each(['end', 'break'] as const)('not whole (%s) — null, nothing asked, as it was', async (then) => {
+    const res = await POST(streamed(['{"q":"Минск Независимости 1"'], then));
+
+    expect([res.status, await res.json()]).toEqual([200, { result: null }]);
+    expect(mockApi).not.toHaveBeenCalled();
+    expect(nominatim).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['one signed in', 'token-a'],
+    ['a guest', null],
+  ])('that does not come — refused at 15 s, the connection closed, nothing asked: %s', async (_who, token) => {
+    jest.useFakeTimers();
+    mockToken.mockResolvedValue(token);
+    const answers: Response[] = [];
+    void POST(streamed(['{"q":"Минск'], 'silence')).then((res) => answers.push(res));
+
+    await jest.advanceTimersByTimeAsync(14_900);
+    expect(answers).toEqual([]);
+    await jest.advanceTimersByTimeAsync(100);
+    expect(answers.map((res) => [res.status, res.headers.get('connection')])).toEqual([[400, 'close']]);
+    // No code the cabinet has words of its own for: «Не удалось определить координаты. Введите вручную.»
+    expect(await answers[0].json()).toEqual({ ok: false, code: 'NETWORK' });
+    expect(mockApi).not.toHaveBeenCalled();
+    expect(nominatim).not.toHaveBeenCalled();
   });
 });
 

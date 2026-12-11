@@ -71,8 +71,8 @@ function uploadFailure(
  * file to the web streaming proxy (/api/partner/media), which injects the Bearer
  * server-side and forwards to the backend temp-upload. Returns the Cloudinary
  * URLs for the form to materialize on create. NOT a Server Action — multipart
- * uploads (esp. the 60MB PDF) must traverse the Route Handler, not a 1MB-capped
- * Server Action.
+ * uploads (esp. the 60MB PDF) must traverse the Route Handler, not a Server
+ * Action, whose body is capped in kilobytes (next.config.ts).
  */
 
 export type UploadResult =
