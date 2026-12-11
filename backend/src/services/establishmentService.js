@@ -200,7 +200,9 @@ const oneLinkPerFile = (links, keyOf) => {
 
 /**
  * The photo lists of a save, one a bucket. `seenField` names the files the form
- * knows to be on the server (V5 — the contract with the site and the app).
+ * knows to be on the server — they came with its last read of the card or left
+ * with its last accepted save (V5 of the partner's cabinet thread, December
+ * 2026: the contract with the site and the app).
  */
 const PHOTO_LISTS = Object.freeze([
   { type: 'interior', field: 'interior_photos', seenField: 'interior_photos_seen' },

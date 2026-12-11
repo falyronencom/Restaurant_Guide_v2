@@ -31,7 +31,7 @@ import { randomUUID } from 'crypto';
 import request from 'supertest';
 import app from '../../server.js';
 import { clearAllData, query } from '../utils/database.js';
-import { createPartnerWithEstablishment } from '../utils/adminTestHelpers.js';
+import { createTestEstablishment, createUserAndGetTokens } from '../utils/auth.js';
 
 const CLOUD = 'https://res.cloudinary.com/test/image/upload';
 const MENU_LIMIT = 'Можно добавить не больше 20 фото меню.';
@@ -45,9 +45,24 @@ const BUCKETS = [
 let partner;
 let card;
 
-beforeEach(async () => {
+// Партнёр один на весь файл, опубликованная карточка — своя у каждого теста:
+// проверки читают базу по её id, и полная очистка между тестами не нужна.
+beforeAll(async () => {
   await clearAllData();
-  ({ partner, establishment: card } = await createPartnerWithEstablishment('active'));
+  partner = await createUserAndGetTokens({
+    email: 'unseen-files@test.com',
+    password: 'Partner123!@#',
+    name: 'Партнёр',
+    role: 'partner',
+  });
+});
+
+beforeEach(async () => {
+  card = await createTestEstablishment(partner.user.id);
+});
+
+afterEach(async () => {
+  await query('DELETE FROM establishments WHERE id = $1', [card.id]);
 });
 
 afterAll(async () => {
@@ -349,6 +364,8 @@ describe('негодный список — 422, в базу не записан
     const before = await state();
     const bad = {
       'null': null,
+      'false': false,
+      'пустая строка': '',
       'строка': photo('menu', 'a'),
       'число': 5,
       'объект': { 0: photo('menu', 'a') },

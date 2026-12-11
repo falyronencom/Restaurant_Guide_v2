@@ -45,7 +45,7 @@ const MEGABYTE = 1024 * 1024;
  * - files and bytes — one regular account's daily upload allowance (100 files,
  *   300 MB): a full card and more, at most about 0.7 cloud credits a day;
  * - recognition jobs — 20: a job is a menu photo or a whole PDF. They hold the
- *   one queue of every partner. A full card's menu is up to 32 jobs, so a new
+ *   one queue of every partner. A full card's menu is up to 22 jobs, so a new
  *   partner may see part of the menu recognised only after confirming the
  *   e-mail or after the card's approval (the moderator's approval queues what
  *   was not recognised — services/adminService.js);
