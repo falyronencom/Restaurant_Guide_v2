@@ -11,8 +11,8 @@
  *      deletion leaves a MARK beside each such review: an HMAC-SHA256, under
  *      a secret of the server, of who the author was and which place it is.
  *      The author of a new review is hashed the same way and looked up.
- *   2. Several live accounts on one mailbox (ivan+1@gmail.com,
- *      ivan+2@gmail.com): compared by utils/mailbox.js. Nothing is stored.
+ *   2. Several live accounts on one mailbox (ivan+1@example.com,
+ *      ivan+2@example.com): compared by utils/mailbox.js. Nothing is stored.
  *
  * What a mark is. A person is known by two things: the provider's account
  * («google» + its number) and a confirmed address — one mark for each. An

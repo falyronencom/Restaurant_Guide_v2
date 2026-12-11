@@ -5,8 +5,8 @@
  * services/authService.js) — those keep the address as they always have.
  *
  *   - letter case and surrounding spaces aside;
- *   - a «+tag» dropped, at any provider: ivan+1@gmail.com and ivan@gmail.com
- *     receive in one mailbox. A mail system where «+» is part of the login is
+ *   - a «+tag» dropped, at any provider: ivan+1@example.com and
+ *     ivan@example.com receive in one mailbox. A mail system where «+» is part of the login is
  *     a rarity, and the cost there is one review of one place;
  *   - Gmail: dots do not count, googlemail.com is gmail.com;
  *   - Yandex: its domains listed below are one, a dot and a hyphen in the login
@@ -35,8 +35,8 @@ export const mailboxKey = (email) => {
   let login = address.slice(0, at);
   let domain = address.slice(at + 1);
 
-  // A login that starts with «+» is the login itself: Yandex delivers to
-  // +375291234567@yandex.by.
+  // A login that starts with «+» is the login itself: Yandex takes a phone
+  // number in its place.
   const plus = login.indexOf('+');
   if (plus > 0) login = login.slice(0, plus);
 
