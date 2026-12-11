@@ -266,7 +266,13 @@ export function EstablishmentWizard(props: Props) {
       if (kept?.draftId) {
         setDraftId(kept.draftId);
         draftIdRef.current = kept.draftId;
-        savedRef.current = server;
+        // The check did not reach the server: this browser's copy knows none of
+        // the draft's files — its save names none seen and removes none (V5) —
+        // and the cover it was kept with is not a choice made here.
+        savedRef.current = server ?? {
+          ...emptyForm(),
+          primaryPhotoUrl: formRef.current.primaryPhotoUrl,
+        };
       }
       setHydrated(true);
     })();

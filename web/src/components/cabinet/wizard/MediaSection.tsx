@@ -127,7 +127,17 @@ export function MediaSection({
         file_name: file.name,
       });
     }
-    if (added.length) patch({ menuPdfs: [...form.menuPdfs, ...added] });
+    if (added.length) {
+      patch({
+        menuPdfs: [...form.menuPdfs, ...added],
+        // Attached — on the server already, before any save of the form (V5).
+        // In one change with the list: a save that named the PDF seen while
+        // the list did not have it yet would delete it.
+        ...(establishmentId && {
+          attachedPdfUrls: [...form.attachedPdfUrls, ...added.map((pdf) => pdf.url)],
+        }),
+      });
+    }
     setBusy(false);
   };
 

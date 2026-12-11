@@ -65,6 +65,9 @@ export type WizardFormState = {
   interiorPhotos: WizardPhoto[]; // type=interior
   menuPhotos: WizardPhoto[]; // type=menu (image)
   menuPdfs: WizardPdf[]; // type=menu (pdf), ≤ MAX_MENU_PDFS
+  /** The PDFs this form put on the card past its saves (edit: POST /:id/media):
+   *  the server has them from that minute — also once off the list above. */
+  attachedPdfUrls: string[];
   primaryPhotoUrl: string | null; // chosen from interiorPhotos
   // Address
   city: string;
@@ -95,6 +98,7 @@ export function emptyForm(): WizardFormState {
     interiorPhotos: [],
     menuPhotos: [],
     menuPdfs: [],
+    attachedPdfUrls: [],
     primaryPhotoUrl: null,
     city: '',
     street: '',
@@ -173,11 +177,35 @@ export function toCreatePayload(
   return payload;
 }
 
+/** The links of the form's files, bucket by bucket, as a save lists them. */
+function fileUrls(form: WizardFormState): { interior: string[]; menu: string[] } {
+  return {
+    interior: form.interiorPhotos.map((p) => p.url),
+    // The menu PDFs too: for the server they are type='menu' files like the
+    // photos, and leaving one out of the list would delete it (data loss).
+    menu: [...form.menuPhotos, ...form.menuPdfs].map((file) => file.url),
+  };
+}
+
 /**
  * Build the update payload (desired-state PUT). Image media arrays are ALWAYS
  * included (even empty) so the backend's delete-missing/insert-new sync can
  * remove media the partner deleted. menu_pdfs are excluded — PUT does not process
  * them (asymmetry Q1); post-create PDFs go through POST /:id/media in Commit 4.
+ *
+ * Seen files (V5, 11.12.2026). The card may gain or lose files in another
+ * window or in the app while this form is open, and a list alone says «remove
+ * everything else»: the save of a form opened earlier erased a menu file it
+ * had never shown, together with the dishes and prices the partner had put
+ * right. So beside each list goes `…_seen` — the files this form knows the
+ * server to hold: those of `saved`, and a PDF it attached itself. The server
+ * removes a file only when it is seen and off the list, and does not bring
+ * back a seen file that was removed elsewhere. A form that knows nothing of
+ * the server (no `saved`) sends empty lists, and so removes nothing: without
+ * the fields it would pass for an old client, whose list removes all it lacks.
+ *
+ * The cover goes only when it is not the one in `saved` — the partner changed
+ * it in this form; otherwise a form opened earlier would put its own back.
  *
  * Erasing (сверка находок тестировщика с сайтом, 18.10, пункт С7). For the
  * backend an absent field means «leave as stored», and toCreatePayload leaves
@@ -197,17 +225,16 @@ export function toUpdatePayload(
   // ALWAYS sent (even empty) so the backend's delete-missing sync can remove
   // media the partner deleted.
   delete create.menu_pdfs;
+  const files = fileUrls(form);
+  const seen = saved ? fileUrls(saved) : { interior: [], menu: [] };
   const payload: UpdateEstablishmentPayload = {
     ...create,
-    interior_photos: form.interiorPhotos.map((p) => p.url),
-    // menu_photos MUST include the menu PDF urls: the PUT media-sync deletes any
-    // existing type='menu' url absent from this array, and PDFs are type='menu'
-    // too — omitting them would delete the establishment's PDFs (data loss).
-    menu_photos: [
-      ...form.menuPhotos.map((p) => p.url),
-      ...form.menuPdfs.map((p) => p.url),
-    ],
+    interior_photos: files.interior,
+    interior_photos_seen: seen.interior,
+    menu_photos: files.menu,
+    menu_photos_seen: [...new Set([...seen.menu, ...form.attachedPdfUrls])],
   };
+  if (saved && form.primaryPhotoUrl === saved.primaryPhotoUrl) delete payload.primary_photo;
   // Autosave runs while the partner is still typing: a day just turned on has no
   // times yet. The server would refuse the whole edit of a card that is not a
   // draft, so until every open day has both times the hours stay in the form and
@@ -302,6 +329,7 @@ export function fromDetail(d: PartnerEstablishmentDetail): WizardFormState {
     interiorPhotos,
     menuPhotos,
     menuPdfs,
+    attachedPdfUrls: [],
     primaryPhotoUrl: d.primary_photo?.url ?? interiorPhotos[0]?.url ?? null,
     city: d.city ?? '',
     street: d.address ?? '',
