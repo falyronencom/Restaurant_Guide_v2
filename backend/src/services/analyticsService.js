@@ -21,6 +21,21 @@ import logger from '../utils/logger.js';
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /**
+ * The longest period a statistics request may name, in days, both ends
+ * included: ten years and a week.
+ *
+ * It stays above everything the screens offer. The app offers 7, 30 and 90
+ * days; the admin panel — the same and a range picked by hand, from
+ * 1 January 2024, where its calendar begins (admin-web, period_selector.dart),
+ * through the current day. That range is the longest one, 1076 days on
+ * 11.12.2026, and it grows a day every day: in January 2034 it outgrows this
+ * limit, unless the calendar's first day moves by then.
+ *
+ * At the limit a chart holds about 120 points, one a month.
+ */
+export const MAX_PERIOD_DAYS = 3660;
+
+/**
  * Midnight of the calendar day the value falls on, in UTC.
  *
  * UTC, not process-local, on purpose: `created_at` columns are naive timestamps
@@ -79,6 +94,8 @@ const startOfUtcDay = (value, label) => {
  * @param {string} [from] - Custom range start (inclusive day)
  * @param {string} [to] - Custom range end (inclusive day)
  * @returns {{ startDate: Date, endDate: Date, prevStart: Date, prevEnd: Date }}
+ * @throws {AppError} 400 INVALID_PERIOD — not a date, a start after the end, or
+ *   a period longer than MAX_PERIOD_DAYS
  */
 export const parsePeriod = (period, from, to) => {
   let startDate, endDate;
@@ -107,8 +124,16 @@ export const parsePeriod = (period, from, to) => {
     startDate = new Date(endDate.getTime() - days * MS_PER_DAY);
   }
 
-  // Comparison period: same duration immediately preceding
   const durationMs = endDate.getTime() - startDate.getTime();
+  // «Not within the limit» rather than «above it»: a bound past the calendar a
+  // Date can hold makes the duration NaN, and NaN is not above anything.
+  if (!(durationMs <= MAX_PERIOD_DAYS * MS_PER_DAY)) {
+    throw new AppError(
+      `Period must not exceed ${MAX_PERIOD_DAYS} days`, 400, 'INVALID_PERIOD',
+    );
+  }
+
+  // Comparison period: same duration immediately preceding
   const prevEnd = new Date(startDate.getTime());
   const prevStart = new Date(startDate.getTime() - durationMs);
 
@@ -163,6 +188,8 @@ export const computeChangePercent = (current, previous) => {
  * @param {Date} endDate
  * @param {string} aggregation - 'day', 'week', or 'month'
  * @param {Array<string>} extraFields - Additional fields to zero-fill (e.g. ['average_rating'])
+ * @throws {RangeError} more points than the longest period has days: a window
+ *   that did not come from parsePeriod
  */
 export const fillDateGaps = (data, startDate, endDate, aggregation, extraFields = []) => {
   const dataMap = new Map();
@@ -174,6 +201,10 @@ export const fillDateGaps = (data, startDate, endDate, aggregation, extraFields 
   let current = bucketStart(startDate, aggregation);
 
   while (current < endDate) {
+    if (result.length >= MAX_PERIOD_DAYS) {
+      throw new RangeError(`A chart must not exceed ${MAX_PERIOD_DAYS} points`);
+    }
+
     const key = formatUtcDay(current);
     const row = dataMap.get(key);
     result.push({
