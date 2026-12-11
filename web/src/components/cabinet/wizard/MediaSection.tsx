@@ -34,7 +34,9 @@ type MediaSectionProps = SectionProps & {
  * Files upload through the streaming proxy (uploadMedia) to temp Cloudinary URLs;
  * the create payload materializes them. primary_photo is chosen from interior
  * photos. All uploads in one picker batch are awaited, THEN the form is patched
- * once (a per-file patch would read stale state across the loop).
+ * once. The lists are changed as they are at that moment, never rebuilt from
+ * the `form` a handler began with: what the partner removed, or the cover they
+ * chose, while a file was loading stays so (V5).
  */
 export function MediaSection({
   form,
@@ -83,15 +85,14 @@ export function MediaSection({
       });
     }
     if (added.length) {
-      if (bucket === 'interior') {
-        const next = [...form.interiorPhotos, ...added];
-        patch({
-          interiorPhotos: next,
-          primaryPhotoUrl: form.primaryPhotoUrl ?? next[0]?.url ?? null,
-        });
-      } else {
-        patch({ menuPhotos: [...form.menuPhotos, ...added] });
-      }
+      patch((now) => {
+        if (bucket === 'menu') return { menuPhotos: [...now.menuPhotos, ...added] };
+        const interiorPhotos = [...now.interiorPhotos, ...added];
+        return {
+          interiorPhotos,
+          primaryPhotoUrl: now.primaryPhotoUrl ?? interiorPhotos[0].url,
+        };
+      });
     }
     setBusy(false);
   };
@@ -127,20 +128,31 @@ export function MediaSection({
         file_name: file.name,
       });
     }
-    if (added.length) patch({ menuPdfs: [...form.menuPdfs, ...added] });
+    if (added.length) {
+      patch((now) => ({
+        menuPdfs: [...now.menuPdfs, ...added],
+        // Attached — on the server already, before any save of the form (V5).
+        // In one change with the list: a save that named the PDF seen while
+        // the list did not have it yet would delete it.
+        ...(establishmentId && {
+          attachedPdfUrls: [...now.attachedPdfUrls, ...added.map((pdf) => pdf.url)],
+        }),
+      }));
+    }
     setBusy(false);
   };
 
-  const removeInterior = (url: string) => {
-    const next = form.interiorPhotos.filter((p) => p.url !== url);
-    patch({
-      interiorPhotos: next,
-      primaryPhotoUrl:
-        form.primaryPhotoUrl === url
-          ? (next[0]?.url ?? null)
-          : form.primaryPhotoUrl,
+  const removeInterior = (url: string) =>
+    patch((now) => {
+      const next = now.interiorPhotos.filter((p) => p.url !== url);
+      return {
+        interiorPhotos: next,
+        primaryPhotoUrl:
+          now.primaryPhotoUrl === url
+            ? (next[0]?.url ?? null)
+            : now.primaryPhotoUrl,
+      };
     });
-  };
 
   return (
     <SectionCard
@@ -193,9 +205,9 @@ export function MediaSection({
               src={p.thumbnail_url ?? p.url}
               disabled={disabled}
               onRemove={() =>
-                patch({
-                  menuPhotos: form.menuPhotos.filter((x) => x.url !== p.url),
-                })
+                patch((now) => ({
+                  menuPhotos: now.menuPhotos.filter((x) => x.url !== p.url),
+                }))
               }
             />
           ))}
@@ -236,9 +248,9 @@ export function MediaSection({
                   type="button"
                   aria-label="Удалить PDF"
                   onClick={() =>
-                    patch({
-                      menuPdfs: form.menuPdfs.filter((x) => x.url !== pdf.url),
-                    })
+                    patch((now) => ({
+                      menuPdfs: now.menuPdfs.filter((x) => x.url !== pdf.url),
+                    }))
                   }
                   className="absolute -top-2 -right-2 rounded-full bg-background p-0.5 text-figma-text-dark shadow-sm"
                 >

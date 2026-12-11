@@ -10,7 +10,9 @@
  * The body is built as the form builds it — its own serializers
  * (lib/partner/form toCreatePayload, toUpdatePayload) and the client's
  * JSON.stringify (lib/partner/client postPartner) — from a form with every
- * media slot taken (MEDIA_LIMITS, MAX_MENU_PDFS) and every text at the length
+ * media slot taken (MEDIA_LIMITS, MAX_MENU_PDFS) — in a save, every one of
+ * them with a file other than the server holds: both the new and the old links
+ * go (V5, the `…_seen` lists) — and every text at the length
  * the server takes (backend validators/establishmentValidation.js: name 255,
  * description 2000, address 500, website 255; the e-mail 254 — RFC 5321; a
  * PDF's file name 255), each character the costliest JSON can make of it (a
@@ -35,19 +37,26 @@ import {
 import { emptyForm, toCreatePayload, toUpdatePayload, type WizardFormState } from '@/lib/partner/form';
 import { MAX_CARD_FORM_BODY_BYTES } from '@/lib/partner/request-body';
 
-/** How many times the costliest body the bound holds. */
-const ROOM = 4;
+/**
+ * How many times the costliest body the bound holds. Four until V5: the links
+ * of a save doubled, and three is room enough — a form cannot go past the
+ * lengths and the caps above, only a card kept over a media cap can.
+ */
+const ROOM = 3;
 
 const longest = (list: readonly string[], n: number) => [...list].sort((a, b) => b.length - a.length).slice(0, n);
 
 /** The body's bytes as the client sends it (postPartner: JSON.stringify, UTF-8). */
 const bytesOf = (payload: unknown) => new TextEncoder().encode(JSON.stringify(payload)).byteLength;
 
-/** A form at the server's limits; `char` — what every text is written in, `linkLength` — each media link. */
-function largestForm(char: string, linkLength: number): WizardFormState {
+/**
+ * A form at the server's limits; `char` — what every text is written in,
+ * `linkLength` — each media link; `files` — whose links: two sets share none.
+ */
+function largestForm(char: string, linkLength: number, files = 'new'): WizardFormState {
   const text = (n: number) => char.repeat(n);
   const link = (kind: string, i: number) => {
-    const head = `https://res.cloudinary.com/cloud/image/upload/v1764400000/establishments/temp/${'0'.repeat(36)}/${kind}/${i}-`;
+    const head = `https://res.cloudinary.com/cloud/image/upload/v1764400000/establishments/temp/${'0'.repeat(36)}/${kind}/${files}-${i}-`;
     return `${head}${'x'.repeat(Math.max(0, linkLength - head.length - 4))}.jpg`;
   };
   const form = emptyForm();
@@ -72,6 +81,8 @@ function largestForm(char: string, linkLength: number): WizardFormState {
       preview_url: link('menu_pdf_preview', i),
       file_name: text(255),
     })),
+    // Attached and taken off the list again; a pair more costs a kilobyte.
+    attachedPdfUrls: Array.from({ length: MAX_MENU_PDFS }, (_, i) => link('attached', i)),
     primaryPhotoUrl: interior[0].url,
     city: longest(Object.keys(CITY_CENTER), 1)[0],
     // street + ', ' + building = 500, the address column
@@ -84,11 +95,14 @@ function largestForm(char: string, linkLength: number): WizardFormState {
 
 describe('the card form\'s body fits the routes\' bound with room (part Б, finding 4)', () => {
   const costliest = largestForm(String.fromCharCode(1), 512);
+  /** What the server holds before the save: the same card, with other files. */
+  const replaced = largestForm(String.fromCharCode(1), 512, 'old');
 
   it('the costliest form is what the server would take: every field is sent, at its length', () => {
     // Every field of the form is measured: a new one fails here until
     // largestForm gives it its largest value (Phase 3.5, regular LOW-4).
     expect(Object.keys(emptyForm()).sort()).toEqual([
+      'attachedPdfUrls',
       'attributes',
       'building',
       'categories',
@@ -120,15 +134,22 @@ describe('the card form\'s body fits the routes\' bound with room (part Б, find
     expect(create.menu_photos).toHaveLength(MEDIA_LIMITS.menu);
     expect(create.menu_pdfs).toHaveLength(MAX_MENU_PDFS);
     expect(Object.keys(create.attributes ?? {})).toHaveLength(ATTRIBUTE_KEYS.length);
-    const update = toUpdatePayload(costliest);
+    const update = toUpdatePayload(costliest, replaced);
+    expect(update.interior_photos).toHaveLength(MEDIA_LIMITS.interior);
+    expect(update.interior_photos_seen).toHaveLength(MEDIA_LIMITS.interior);
     expect(update.menu_photos).toHaveLength(MEDIA_LIMITS.menu + MAX_MENU_PDFS);
+    expect(update.menu_photos_seen).toHaveLength(MEDIA_LIMITS.menu + 2 * MAX_MENU_PDFS);
+    expect(update.primary_photo).toHaveLength(512);
     expect(update.working_hours).toBeDefined();
+    // No link of the save is measured in place of another: all are sent, each once.
+    const links = [update.interior_photos, update.interior_photos_seen, update.menu_photos, update.menu_photos_seen].flat();
+    expect(new Set(links).size).toBe(links.length);
   });
 
   it.each([
     ['create', () => toCreatePayload(costliest)],
-    ['save', () => toUpdatePayload(costliest)],
-  ])('the %s: four times the costliest body fits', (_kind, build) => {
+    ['save', () => toUpdatePayload(costliest, replaced)],
+  ])('the %s: three times the costliest body fits', (_kind, build) => {
     expect(bytesOf(build()) * ROOM).toBeLessThanOrEqual(MAX_CARD_FORM_BODY_BYTES);
   });
 });
