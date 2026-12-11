@@ -160,7 +160,8 @@ router.get(
  * Request body: Fields to update (all optional). interior_photos and
  * menu_photos are the whole lists of the card's photos and menu files;
  * interior_photos_seen and menu_photos_seen — the files the form knows to be
- * on the server: a save deletes only a file it has seen and left out
+ * on the server. With the latter a save deletes only a file the form has seen
+ * and left out, without them — whatever the list leaves out
  * (establishmentService planPhotoList).
  *
  * Flow: Authentication → Authorization → Validation → Controller → Service → Ownership Check

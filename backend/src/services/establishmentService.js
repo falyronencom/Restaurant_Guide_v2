@@ -1091,8 +1091,9 @@ export const getEstablishmentById = async (establishmentId, partnerId) => {
  * - A card its partner paused is not edited (403 ESTABLISHMENT_SUSPENDED), and
  *   one parked by an account takeover neither (403 OWNERSHIP_DISPUTE); a card a
  *   moderator suspended is edited and stays suspended
- * - Of the photos and menu files, a save deletes only what its form has seen
- *   and left out (planPhotoList)
+ * - Of the photos and menu files a save deletes only what its form has seen and
+ *   left out; a form that does not say what it has seen — whatever it left
+ *   out (planPhotoList)
  *
  * @param {string} establishmentId - UUID of the establishment
  * @param {string} partnerId - UUID of the authenticated partner
