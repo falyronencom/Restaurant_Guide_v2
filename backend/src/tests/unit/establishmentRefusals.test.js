@@ -48,7 +48,7 @@ const latinWords = (text) =>
  * здесь нет, не проверена — это отдельная проверка ниже, а не молчаливый пропуск.
  */
 const CALLS = {
-  photoLimit: [['interior', 30], ['menu', 30]],
+  photoLimit: [['interior', 30], ['menu', 20]],
   photoOverLimit: [[32, 30]],
   pdfLimit: [[2]],
   incomplete: [

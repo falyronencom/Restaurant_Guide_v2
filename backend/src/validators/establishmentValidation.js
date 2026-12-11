@@ -66,6 +66,22 @@ const addressFits = fitsVarchar(500, { min: 1 });
  */
 const websiteFits = fitsVarchar(255);
 
+/**
+ * The photo lists of a save and the files its form has seen (V5; what they
+ * mean — establishmentService.js, planPhotoList): each an array of links. Until
+ * V5 a `null` list erased the whole bucket and a string answered 500; a wrong
+ * `…_seen` must not pass for an absent one, which deletes by the list alone.
+ *
+ * The length is bounded because the save reads every menu link as a URL, and a
+ * string that is not one costs about 18 µs: the ten megabytes a body may weigh
+ * (errorHandler.js, BODY_LIMIT_MB) would hold the server for most of a minute.
+ * A card holds about fifty files.
+ */
+const MAX_LINKS_IN_LIST = 200;
+const isListOfLinks = (value) => Array.isArray(value)
+  && value.length <= MAX_LINKS_IN_LIST
+  && value.every((link) => typeof link === 'string');
+
 // BELARUS_PHONE_REGEX (mobile operator codes + city/region area codes) is
 // imported from constants/belarusPhone.js — shared with the seed bulk-import.
 
@@ -353,6 +369,13 @@ export const validateUpdate = [
     .optional()
     .isObject()
     .withMessage('Attributes must be a valid JSON object'),
+
+  // Photo lists and the files the form has seen (optional)
+  ...['interior_photos', 'interior_photos_seen', 'menu_photos', 'menu_photos_seen'].map(field =>
+    body(field)
+      .optional()
+      .custom(isListOfLinks)
+      .withMessage(`${field} must be an array of links`)),
 ];
 
 /**

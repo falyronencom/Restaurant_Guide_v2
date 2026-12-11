@@ -5,7 +5,7 @@
  *
  * Tests all media management endpoints and business logic:
  * - Upload media with Cloudinary integration (mocked)
- * - Unified upload limits (30 photos per bucket, tier-independent)
+ * - Unified upload limits (30 venue photos, 20 menu photos, tier-independent)
  * - Media listing and filtering
  * - Primary photo management
  * - Media update and deletion
@@ -777,8 +777,8 @@ describe('Media System - Upload Operations', () => {
       }
     });
 
-    test('rejects 31st menu photo; interior bucket unaffected', async () => {
-      for (let i = 0; i < 30; i++) {
+    test('rejects 21st menu photo, and the next one of a menu filled before the limit was 20; interior bucket unaffected', async () => {
+      for (let i = 0; i < 20; i++) {
         await request(app)
           .post(`/api/v1/partner/establishments/${establishment.id}/media`)
           .set('Authorization', `Bearer ${partnerToken}`)
@@ -787,14 +787,27 @@ describe('Media System - Upload Operations', () => {
           .expect(201);
       }
 
-      const response = await request(app)
-        .post(`/api/v1/partner/establishments/${establishment.id}/media`)
-        .set('Authorization', `Bearer ${partnerToken}`)
-        .field('type', 'menu')
-        .attach('file', Buffer.from('menu 31'), 'menu-31.jpg')
-        .expect(403);
+      const expectRefusal = async () => {
+        const response = await request(app)
+          .post(`/api/v1/partner/establishments/${establishment.id}/media`)
+          .set('Authorization', `Bearer ${partnerToken}`)
+          .field('type', 'menu')
+          .attach('file', Buffer.from('one more menu'), 'menu-more.jpg')
+          .expect(403);
 
-      expect(response.body.error.code).toBe('MEDIA_LIMIT_EXCEEDED');
+        expect(response.body.error.code).toBe('MEDIA_LIMIT_EXCEEDED');
+        expect(response.body.message).toBe('Можно добавить не больше 20 фото меню.');
+      };
+      await expectRefusal();
+
+      // Five more from when the limit was 30: the refusal still speaks of the menu.
+      await pool.query(
+        `INSERT INTO establishment_media (establishment_id, type, url, position)
+         SELECT $1, 'menu', 'https://res.cloudinary.com/test/image/upload/v1/old-menu-' || n, 20 + n
+         FROM generate_series(1, 5) AS n`,
+        [establishment.id],
+      );
+      await expectRefusal();
 
       // Menu bucket is independent from the interior bucket.
       await request(app)
