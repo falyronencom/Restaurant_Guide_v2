@@ -50,6 +50,22 @@ describe('loadProductionEnvironment', () => {
     });
   });
 
+  // Отпечаток автора, сделанный на чужом секрете, сервер не узнает, а
+  // переделать его нельзя: личность к этому времени стёрта.
+  test('the review-author secret is the file\'s or nothing: a developer\'s value never passes for production\'s', () => {
+    const absent = { REVIEW_AUTHOR_SECRET: 'developer-value' };
+    loadProductionEnvironment({ env: absent, envFile: file });
+    expect(absent.REVIEW_AUTHOR_SECRET).toBe('');
+
+    const withSecret = join(dir, '.env.with-secret');
+    writeFileSync(withSecret, 'DATABASE_URL=postgresql://prod.example.test:5432/railway\nREVIEW_AUTHOR_SECRET=from-file');
+    for (const own of ['developer-value', '', undefined]) {
+      const env = { REVIEW_AUTHOR_SECRET: own };
+      loadProductionEnvironment({ env, envFile: withSecret });
+      expect(env.REVIEW_AUTHOR_SECRET).toBe('from-file');
+    }
+  });
+
   test('other variables already set stay; missing ones are filled from the file', () => {
     const env = { NODE_ENV: 'development' };
     loadProductionEnvironment({ env, envFile: file });

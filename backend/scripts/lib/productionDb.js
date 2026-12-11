@@ -47,7 +47,17 @@ export const PRODUCTION_ENV_FILE = resolve(dirname(fileURLToPath(import.meta.url
 const PIN_COMMAND = 'node scripts/pin-production-db-cert.js (из папки backend)';
 
 /** Variables whose production value comes from .env.production, whatever else is set. */
-export const PRODUCTION_KEYS = Object.freeze(['DATABASE_URL', PIN_VARIABLE, 'SERVICE_ACCOUNT_MAILBOXES']);
+export const PRODUCTION_KEYS = Object.freeze([
+  'DATABASE_URL', PIN_VARIABLE, 'SERVICE_ACCOUNT_MAILBOXES', 'REVIEW_AUTHOR_SECRET',
+]);
+
+/**
+ * Those of them that count as not set when .env.production has none: a
+ * developer's value would be written into production for good. A mark of a
+ * deleted account's author (src/services/reviewAuthorMarks.js) made under
+ * another secret is never recognised, and it cannot be made again.
+ */
+const NEVER_A_DEVELOPERS = Object.freeze(['REVIEW_AUTHOR_SECRET']);
 
 /**
  * The production environment for a script: what the process already has,
@@ -77,6 +87,9 @@ export const loadProductionEnvironment = ({ env = process.env, envFile = PRODUCT
     const parsed = dotenv.parse(readFileSync(envFile));
     for (const [key, value] of Object.entries(parsed)) {
       if (env[key] === undefined || PRODUCTION_KEYS.includes(key)) env[key] = value;
+    }
+    for (const key of NEVER_A_DEVELOPERS) {
+      if (parsed[key] === undefined) env[key] = '';
     }
   }
   if (!env.DATABASE_URL) {

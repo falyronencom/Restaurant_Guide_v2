@@ -213,7 +213,7 @@ describe('clearTableTree lock order', () => {
     const reached = cascadeFrom(root, fks);
 
     // Anchors, from the graph, in plain words.
-    expect([...cascadeFrom('reviews', fks)].sort()).toEqual(['notifications', 'reviews']);
+    expect([...cascadeFrom('reviews', fks)].sort()).toEqual(['notifications', 'review_author_marks', 'reviews']);
     expect(cascadeFrom('establishments', fks).has('users')).toBe(false);
 
     expect(TABLE_TREES[root].filter((table) => !reached.has(table))).toEqual([]);
@@ -227,7 +227,7 @@ describe('clearTableTree lock order', () => {
 
     await clearTableTree('reviews');
 
-    expect(sent.mock.calls.map(([sql]) => sql)).toEqual(['TRUNCATE TABLE notifications, reviews CASCADE']);
+    expect(sent.mock.calls.map(([sql]) => sql)).toEqual(['TRUNCATE TABLE notifications, review_author_marks, reviews CASCADE']);
   });
 
   test('clearTableTree refuses a table it has no list for', async () => {
@@ -272,7 +272,7 @@ describe('TRUNCATE in the tests themselves', () => {
     expect(scan(`await query('TRUNCATE "reviews" CASCADE');`)).toHaveLength(1);
 
     expect(scan("await query('TRUNCATE TABLE audit_log');")).toEqual([]);
-    expect(scan("await query('TRUNCATE TABLE notifications, reviews CASCADE');")).toEqual([]);
+    expect(scan("await query('TRUNCATE TABLE notifications, review_author_marks, reviews CASCADE');")).toEqual([]);
     expect(scan('// TRUNCATE TABLE establishments CASCADE')).toEqual([]);
     expect(scan("test('TRUNCATE of the parent is what failed here', () => {});")).toEqual([]);
   });
