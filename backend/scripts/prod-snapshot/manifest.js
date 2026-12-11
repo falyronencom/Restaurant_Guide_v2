@@ -50,8 +50,9 @@ export const PRIMARY_COLUMNS = carrierSet(PRIMARY_CARRIERS);
 export const SECONDARY_COLUMNS = carrierSet(SECONDARY_CARRIERS);
 
 /**
- * Таблицы, у которых дамп несёт схему, но не данные: секреты открытым текстом (#8)
- * и отпечатки авторов удалённых учёток (044) — им незачем жить в копиях.
+ * Таблицы, у которых дамп несёт схему, но не данные: секреты открытым текстом (#8),
+ * отпечатки авторов удалённых учёток (044) и заблокированных людей (045) — им
+ * незачем жить в копиях.
  */
 export const EXCLUDED_DATA_TABLES = Object.freeze([
   'refresh_tokens',
@@ -59,6 +60,7 @@ export const EXCLUDED_DATA_TABLES = Object.freeze([
   'email_verification_codes',
   'device_tokens',
   'review_author_marks',
+  'blocked_person_marks',
 ]);
 
 /**

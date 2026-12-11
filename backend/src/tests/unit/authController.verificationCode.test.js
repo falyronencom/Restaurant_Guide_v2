@@ -69,7 +69,7 @@ jest.unstable_mockModule('../../utils/jwt.js', () => ({
 
 const argon2 = (await import('argon2')).default;
 const { generateAccessToken, generateRefreshToken } = await import('../../utils/jwt.js');
-const { register, sendVerificationCode } = await import('../../controllers/authController.js');
+const { register, sendVerificationCode, verifyEmailCode } = await import('../../controllers/authController.js');
 
 const USER_ID = 'user-1';
 const EMAIL = 'verify@test.com';
@@ -214,6 +214,22 @@ describe('register — the first verification code', () => {
       'Failed to send verification code email',
       expect.objectContaining({ userId: USER_ID, error: 'provider unreachable' }),
     );
+  });
+});
+
+describe('the right code — POST /auth/verify-email-code', () => {
+  // The marks of blocked people (services/blockedPersonMarks.js) are off: no
+  // REVIEW_AUTHOR_SECRET here. On — integration/blocked-person-return.test.js.
+  test('without the secret of the marks the database is asked for the confirmation and nothing else', async () => {
+    mockCodeModel.spendCodeAttempt.mockResolvedValue({ id: 'code-1', attempts: 1, matched: true });
+    mockPool.query.mockResolvedValue({ rows: [{ id: USER_ID, email: EMAIL, email_verified: true }] });
+    const res = createRes();
+
+    await verifyEmailCode({ user: { userId: USER_ID }, body: { code: '123456' } }, res, jest.fn());
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockPool.query.mock.calls.map(([sql]) => sql.trim().split(/\s+/).slice(0, 2).join(' ')))
+      .toEqual(['UPDATE users']);
   });
 });
 

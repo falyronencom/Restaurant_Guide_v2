@@ -21,7 +21,7 @@ import {
   scanMediaState,
 } from '../../../scripts/prod-snapshot/media.js';
 import {
-  buildIndex, checkRefsHaveFiles, collectRefs, diffIndexes, fileRecord, planFiles, summarize,
+  EXCLUDED_DATA_TABLES, buildIndex, checkRefsHaveFiles, collectRefs, diffIndexes, fileRecord, planFiles, summarize,
 } from '../../../scripts/prod-snapshot/manifest.js';
 import { assertReadOnlyAdminCall } from '../../../scripts/prod-snapshot/cloudinaryReader.js';
 import { describePacketFormat, readPacketHeaders } from '../../../scripts/prod-snapshot/archive.js';
@@ -382,6 +382,19 @@ describe('(а) счётчики восстановленной базы', () => 
         ],
         extra_tables_in_restore: ['public.x'],
       });
+  });
+});
+
+describe('таблицы, чьих данных в снимке нет', () => {
+  test('коды и токены входа; отпечатки авторов (044) и отметки заблокированных (045)', () => {
+    expect([...EXCLUDED_DATA_TABLES].sort()).toEqual([
+      'blocked_person_marks',
+      'device_tokens',
+      'email_verification_codes',
+      'password_reset_tokens',
+      'refresh_tokens',
+      'review_author_marks',
+    ]);
   });
 });
 

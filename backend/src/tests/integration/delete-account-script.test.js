@@ -34,9 +34,11 @@ import { fileURLToPath } from 'url';
 import request from 'supertest';
 import app from '../../server.js';
 import { invalidateAccountStatus } from '../../services/accountStatus.js';
+import { blockUser } from '../../services/adminUserService.js';
 import { clearAllData, getClient, query } from '../utils/database.js';
 import { createUserAndGetTokens } from '../utils/auth.js';
 import {
+  createAdminAndGetToken,
   createPartnerWithEstablishment,
   createTestReview,
   createViewerAndGetToken,
@@ -232,6 +234,116 @@ describe('scripts/delete-account.js — удаление по заявке', () 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('No mark of the author was left beside the reviews');
     expect((await userRow(p.id)).is_active).toBe(false);
+  });
+
+  // Заблокированный модератором (services/blockedPersonMarks.js): просьба удалить
+  // учётку может быть способом вернуться с новой. Скрипт говорит, вернётся ли
+  // человек, до вопроса «yes»; что отметка действует — blocked-person-return.test.js.
+  describe('учётка, заблокированная модератором', () => {
+    const SECRET = 'test-only-review-author-secret-0123456789';
+    const BLOCKED = 'A MODERATOR BLOCKED THIS ACCOUNT and has not unblocked it. Once it is deleted, the person';
+    const unmarked = (why) =>
+      `CAN come back with a new account, the same e-mail, Google or Yandex: no mark of them will be left (${why}).`;
+    const marked = (by) => `CANNOT come back with the same ${by}: a mark of them will be left.`;
+    const NOT_CONFIRM = 'By e-mail they can register again, but not confirm it: no reviews.';
+    const SAME_SECRET = 'It holds while the server has the same REVIEW_AUTHOR_SECRET as here.';
+
+    const blockedPerson = async ({ confirmed = true, google = false } = {}) => {
+      const p = await person();
+      await query('UPDATE users SET email_verified = $2 WHERE id = $1', [p.id, confirmed]);
+      if (google) {
+        await query("UPDATE users SET auth_method = 'google', oauth_provider_id = 'g-1' WHERE id = $1", [p.id]);
+      }
+      const admin = await createAdminAndGetToken();
+      await blockUser(p.id, 'Спам', admin.user.id);
+      return p;
+    };
+    const marksLeft = async () => (await query('SELECT COUNT(*)::int AS n FROM blocked_person_marks')).rows[0].n;
+    const runWith = (secret, args, options = {}) => runScript(SCRIPT, args, {
+      env: { ...process.env, REVIEW_AUTHOR_SECRET: secret }, ...options,
+    });
+
+    // [случай, ключ, учётка, слова скрипта до «This cannot be undone», отметок осталось]
+    test.each([
+      ['ключа нет — вернётся', '', {}, unmarked('REVIEW_AUTHOR_SECRET is not set here, or is too short'), 0],
+      ['ключ есть — не вернётся', SECRET, {}, `${marked('e-mail')} ${NOT_CONFIRM} ${SAME_SECRET}`, 1],
+      ['ключ есть, вход через Google — не вернётся ни так, ни по почте', SECRET, { google: true },
+        `${marked('Google or e-mail')} ${NOT_CONFIRM} ${SAME_SECRET}`, 2],
+      ['ключ есть, но почта у Google не подтверждена — о почте скрипт не обещает', SECRET, { google: true, confirmed: false },
+        `${marked('Google')} ${SAME_SECRET}`, 1],
+      ['ключ есть, но узнать человека не по чему — вернётся', SECRET, { confirmed: false },
+        unmarked('the account has no confirmed e-mail, Google or Yandex to know them by'), 0],
+    ])('%s', async (_name, secret, account, line, marks) => {
+      const p = await blockedPerson(account);
+
+      const result = runWith(secret, [`--email=${p.email}`, '--yes']);
+
+      expect(result.status).toBe(0);
+      const said = result.stdout.replace(/\s+/g, ' ');
+      expect(said).toContain(`⚠️ ${BLOCKED} ${line}`);
+      expect(said.indexOf(line)).toBeLessThan(said.indexOf('This cannot be undone.'));
+      expect(said.includes('A mark of the blocked person is left: the block outlives the account.')).toBe(marks > 0);
+      expect(said).not.toContain('No mark of the blocked person was left');
+      expect(await marksLeft()).toBe(marks);
+      expect((await userRow(p.id)).email).toBeNull();
+    });
+
+    test('миграции 045 нет — вернётся', async () => {
+      const p = await blockedPerson();
+      await query('ALTER TABLE blocked_person_marks RENAME TO blocked_person_marks_away');
+      let result;
+      try {
+        result = runWith(SECRET, [`--email=${p.email}`, '--yes']);
+      } finally {
+        await query('ALTER TABLE blocked_person_marks_away RENAME TO blocked_person_marks');
+      }
+
+      expect(result.status).toBe(0);
+      expect(result.stdout.replace(/\s+/g, ' ')).toContain(unmarked('migration 045 is not applied in the target'));
+      expect((await userRow(p.id)).email).toBeNull();
+    });
+
+    test('предупреждение стоит до вопроса: ответил «no» — учётка цела', async () => {
+      const p = await blockedPerson();
+
+      const result = runWith('', [`--email=${p.email}`], { input: 'no\n' });
+
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain(BLOCKED);
+      expect(result.stdout.indexOf(BLOCKED)).toBeLessThan(result.stdout.indexOf('Type "yes" to continue'));
+      expect((await userRow(p.id)).email).toBe(p.email);
+    });
+
+    test('отметка не записалась — учётка удалена, и скрипт говорит, что человек может вернуться', async () => {
+      const p = await blockedPerson();
+      await query('ALTER TABLE blocked_person_marks ADD CONSTRAINT refuse_all CHECK (false) NOT VALID');
+      let result;
+      try {
+        result = runWith(SECRET, [`--email=${p.email}`, '--yes']);
+      } finally {
+        await query('ALTER TABLE blocked_person_marks DROP CONSTRAINT refuse_all');
+      }
+
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('No mark of the blocked person was left: they can come back with a new account.');
+      expect((await userRow(p.id)).email).toBeNull();
+    });
+
+    test.each([
+      ['не заблокированная', async () => {}],
+      ['выключенная не модератором', async (p) => {
+        await query('UPDATE users SET is_active = FALSE WHERE id = $1', [p.id]);
+      }],
+    ])('%s учётка — предупреждения нет', async (_name, prepare) => {
+      const p = await person();
+      await prepare(p);
+
+      const result = runWith(SECRET, [`--email=${p.email}`, '--yes']);
+
+      expect(result.status).toBe(0);
+      expect(result.stdout).not.toContain('MODERATOR BLOCKED');
+      expect(result.stdout).not.toContain('of the blocked person');
+    });
   });
 
   test('вывод не называет человека: ни почты, ни имени, ни телефона', async () => {

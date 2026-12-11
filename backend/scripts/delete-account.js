@@ -29,7 +29,10 @@
  * operator's machine, outside the server:
  *   - A switched-off account is deleted too (blocked from the panel, or by
  *     set-user-active.js): its holder cannot delete it themself any more. The
- *     reviews a block hid stay hidden.
+ *     reviews a block hid stay hidden. A moderator's block ends with the
+ *     account — the person may open a new one — unless the deletion leaves a
+ *     mark of them (services/blockedPersonMarks.js): the script says which,
+ *     before it asks «yes».
  *   - The establishments are told of the bookings it cancelled by the notice
  *     the server writes when a guest cancels (bookingCancelledNotice), in the
  *     same transaction — without a push: the script sends none.
@@ -95,6 +98,7 @@ import {
   wasAccountDeleted,
 } from '../src/services/accountDeletionService.js';
 import { ACCOUNT_STATUS_TTL_MS } from '../src/services/accountStatus.js';
+import { blockAfterDeletion } from '../src/services/blockedPersonMarks.js';
 import { reviewAuthorSecret } from '../src/services/reviewAuthorMarks.js';
 import { bookingCancelledNotice } from '../src/services/notificationService.js';
 import { refreshEstablishmentPages } from '../src/services/siteRefresh.js';
@@ -179,6 +183,35 @@ const findAccounts = (client) => client.query(
 );
 
 const yesNo = (value) => (value ? 'yes' : 'no');
+
+/** What a mark knows a blocked person by, and why none will be left — blockAfterDeletion's words. */
+const BLOCK_HELD_BY = Object.freeze({ google: 'Google', yandex: 'Yandex', mail: 'e-mail' });
+const BLOCK_LOST = Object.freeze({
+  off: 'REVIEW_AUTHOR_SECRET is not set here, or is too short',
+  no_table: 'migration 045 is not applied in the target',
+  no_identity: 'the account has no confirmed e-mail, Google or Yandex to know them by',
+});
+
+/**
+ * A moderator's block, for the operator to weigh before «yes»: a person they
+ * blocked may be asking for the deletion to come back with a new account. Only
+ * what the block will hold is promised — the mark cannot be left afterwards.
+ *
+ * @param {{heldBy: string[], lost: string|null}} block - blockAfterDeletion's answer
+ */
+const warnOfBlock = ({ heldBy, lost }) => {
+  console.log('⚠️  A MODERATOR BLOCKED THIS ACCOUNT and has not unblocked it. Once it is deleted, the person');
+  if (lost) {
+    console.log('   CAN come back with a new account, the same e-mail, Google or Yandex: no mark of them will be left');
+    console.log(`   (${BLOCK_LOST[lost]}).`);
+    return;
+  }
+  console.log(`   CANNOT come back with the same ${heldBy.map((kind) => BLOCK_HELD_BY[kind]).join(' or ')}: a mark of them will be left.`);
+  if (heldBy.includes('mail')) {
+    console.log('   By e-mail they can register again, but not confirm it: no reviews.');
+  }
+  console.log('   It holds while the server has the same REVIEW_AUTHOR_SECRET as here.');
+};
 
 /**
  * The deletion, its notices and nothing else in one transaction; the account
@@ -281,6 +314,8 @@ const main = async () => {
       console.log('   No mark of the author will be left beside the reviews (REVIEW_AUTHOR_SECRET is not set here): the person');
       console.log('   can review the same places again from a new account.');
     }
+    const block = await blockAfterDeletion(client, target.id);
+    if (block !== null) warnOfBlock(block);
     console.log('   This cannot be undone.');
 
     if (!skipConfirm && !(await confirm())) {
@@ -306,6 +341,12 @@ const main = async () => {
     if (reviewAuthorSecret() !== null && result.outcome.reviewMarks === null) {
       console.log('   No mark of the author was left beside the reviews — the server\'s line above says why: the person can '
         + 'review the same places again from a new account.');
+    }
+    if (result.outcome.blockMarks > 0) {
+      console.log('   A mark of the blocked person is left: the block outlives the account.');
+    } else if (block?.lost === null) {
+      console.log('   No mark of the blocked person was left: they can come back with a new account. The line above says '
+        + 'why, unless a moderator unblocked them meanwhile.');
     }
     console.log(`   The pictures in ${ownedFolders.avatars(target.id)} are queued: the server removes them from the cloud.`);
     console.log(`   A server process may let an old access token through for up to ${ACCOUNT_STATUS_TTL_MS / 1000} seconds.`);
