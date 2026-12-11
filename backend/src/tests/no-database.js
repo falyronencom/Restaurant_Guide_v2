@@ -12,8 +12,10 @@
 import pool from '../config/database.js';
 
 // What does not go through that pool — a client of its own, the module loaded
-// again after jest.resetModules(), a child process — gets a socket path that
-// does not exist: refused at once, and the name is in the error.
+// again after jest.resetModules(), a child process started with `process.env` —
+// gets a socket path that does not exist: refused at once, and the name is in
+// the error. A child started without `env` is not reached: node gives it the
+// environment of jest itself, not the copy this file changes.
 process.env.DB_HOST = '/unit-tests-run-without-the-database';
 
 let reached = null;
