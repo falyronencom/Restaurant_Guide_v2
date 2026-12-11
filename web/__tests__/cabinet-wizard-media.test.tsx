@@ -14,7 +14,12 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { EstablishmentWizard } from '@/components/cabinet/wizard/EstablishmentWizard';
 import type { PartnerEstablishmentDetail } from '@/lib/api/types';
-import { loadEstablishmentForEdit, submitEstablishmentAction, updateEstablishmentAction } from '@/lib/partner/client';
+import {
+  createEstablishmentAction,
+  loadEstablishmentForEdit,
+  submitEstablishmentAction,
+  updateEstablishmentAction,
+} from '@/lib/partner/client';
 import { fromDetail } from '@/lib/partner/form';
 import { uploadMedia, uploadMediaToEstablishment } from '@/lib/partner/upload';
 
@@ -41,6 +46,7 @@ jest.mock('@/lib/partner/upload', () => ({
   uploadMediaToEstablishment: jest.fn(),
 }));
 
+const createMock = createEstablishmentAction as jest.Mock;
 const updateMock = updateEstablishmentAction as jest.Mock;
 const loadMock = loadEstablishmentForEdit as jest.Mock;
 const submitMock = submitEstablishmentAction as jest.Mock;
@@ -165,7 +171,7 @@ const describeCard = (text: string) =>
 
 beforeEach(() => {
   jest.useFakeTimers();
-  for (const mock of [updateMock, loadMock, submitMock, uploadMock, attachMock]) mock.mockReset();
+  for (const mock of [createMock, updateMock, loadMock, submitMock, uploadMock, attachMock]) mock.mockReset();
   updateMock.mockResolvedValue({ ok: true });
   localStorage.clear();
 });
@@ -304,6 +310,46 @@ describe('А1 — с каждым сохранением уходят виден
     });
   });
 
+  it('мастер создания: файлы ушли с созданием черновика; убрал их — они в виденных и не в списках', async () => {
+    // Форма пока только в браузере: карточки на сервере ещё нет.
+    const form = fromDetail(onServer({ interior_photos: [], menu_photos: [], primary_photo: null }));
+    localStorage.setItem('nirivio:wizard:new:u1', JSON.stringify({ form, draftId: null }));
+    createMock.mockResolvedValue({ ok: true, id: 'd1', user: null });
+    render(<EstablishmentWizard mode="create" />);
+    await tick();
+
+    uploadMock
+      .mockResolvedValueOnce(uploaded(NEW_HALL))
+      .mockResolvedValueOnce(uploaded(NEW_MENU))
+      .mockResolvedValueOnce(uploaded(NEW_PDF));
+    pick('interior', 'hall.jpg');
+    await tick();
+    pick('menu', 'menu.jpg');
+    await tick();
+    pick('pdf', 'меню.pdf');
+    await autosave();
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(createMock.mock.calls[0][0]).toMatchObject({
+      interior_photos: [NEW_HALL],
+      menu_photos: [NEW_MENU],
+      menu_pdfs: [{ url: NEW_PDF }],
+    });
+    expect(updateMock).not.toHaveBeenCalled();
+
+    removePhoto(NEW_HALL);
+    removePhoto(NEW_MENU);
+    removePdf('меню.pdf');
+    await autosave();
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock.mock.calls[0][0]).toBe('d1');
+    expect(lastSave()).toMatchObject({
+      interior_photos: [],
+      interior_photos_seen: [NEW_HALL],
+      menu_photos: [],
+      menu_photos_seen: [NEW_MENU, NEW_PDF],
+    });
+  });
+
   it('отправка на модерацию тоже называет виденные', async () => {
     submitMock.mockResolvedValue({ ok: true });
     const hall = [HALL, TERRACE, at('a.jpg'), at('b.jpg'), at('c.jpg'), at('d.jpg')];
@@ -322,6 +368,41 @@ describe('А1 — с каждым сохранением уходят виден
       interior_photos_seen: hall,
       menu_photos: [MENU_2, MENU_PDF],
       menu_photos_seen: [MENU_1, MENU_2, MENU_PDF],
+    });
+  });
+
+  it('сохранение перед отправкой на модерацию прошло, сама отправка отказала: ушедшие с ним файлы — уже виденные', async () => {
+    const hall = [HALL, TERRACE, at('a.jpg'), at('b.jpg'), at('c.jpg')];
+    await openCard({ status: 'draft', interior_photos: hall });
+
+    uploadMock.mockResolvedValueOnce(uploaded(NEW_HALL)).mockResolvedValueOnce(uploaded(NEW_MENU));
+    pick('interior', 'hall.jpg');
+    await tick();
+    pick('menu', 'menu.jpg');
+    await tick();
+    // Нажали «отправить» раньше, чем форма сохранилась сама: новые фото уходят с отправкой.
+    updateMock.mockClear();
+    submitMock.mockResolvedValue({ ok: false, code: 'NETWORK' });
+    fireEvent.click(screen.getByRole('button', { name: /модерацию/ }));
+    await tick();
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(lastSave()).toMatchObject({
+      interior_photos: [...hall, NEW_HALL],
+      interior_photos_seen: hall,
+      menu_photos: [MENU_1, MENU_2, NEW_MENU, MENU_PDF],
+      menu_photos_seen: [MENU_1, MENU_2, MENU_PDF],
+    });
+    expect(submitMock).toHaveBeenCalledTimes(1);
+
+    removePhoto(NEW_HALL);
+    removePhoto(NEW_MENU);
+    await autosave();
+    expect(updateMock).toHaveBeenCalledTimes(2);
+    expect(lastSave()).toMatchObject({
+      interior_photos: hall,
+      interior_photos_seen: [...hall, NEW_HALL],
+      menu_photos: [MENU_1, MENU_2, MENU_PDF],
+      menu_photos_seen: [MENU_1, MENU_2, NEW_MENU, MENU_PDF],
     });
   });
 
