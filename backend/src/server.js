@@ -18,6 +18,7 @@ import * as ocrJobPoller from './services/ocr/ocrJobPoller.js';
 import * as refreshTokenPruner from './services/refreshTokenPruner.js';
 import * as avatarDeletionLoop from './services/avatarDeletionLoop.js';
 import * as mediaOrphanSweepLoop from './services/mediaOrphanSweepLoop.js';
+import { reviewAuthorSecret } from './services/reviewAuthorMarks.js';
 import { JOB_DURATION_BOUND_MS as OCR_JOB_DURATION_BOUND_MS } from './services/ocr/ocrService.js';
 import { resolveShutdownBudget } from './config/shutdown.js';
 import { resolveRefreshReuseGraceSeconds } from './config/auth.js';
@@ -349,6 +350,13 @@ const startServer = async () => {
       if (length > 0 && length < MIN_SECRET_LENGTH) {
         logger.warn(`${name} is shorter than ${MIN_SECRET_LENGTH} characters and is ignored`);
       }
+    }
+
+    // Whether a deleted account leaves marks beside its reviews
+    // (services/reviewAuthorMarks.js): the secret is the switch. Never a value.
+    logger.info('Review author marks resolved', { on: reviewAuthorSecret() !== null });
+    if (process.env.REVIEW_AUTHOR_SECRET && reviewAuthorSecret() === null) {
+      logger.warn('REVIEW_AUTHOR_SECRET is too short and is ignored: review author marks are off');
     }
 
     // Test database connection

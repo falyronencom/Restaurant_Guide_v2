@@ -21,6 +21,10 @@
  *      A review nobody but the panel reads — deleted by the person or by a
  *      moderator, hidden by a moderator or by a block — loses its text
  *      (Coordinator, 09.11.2026: «стирать»; eraseLeftovers). No rating moves.
+ *      Beside each review stays a mark of its author — no name, no address —
+ *      so that the same person cannot review the place again from a new
+ *      account (reviewAuthorMarks.js, Coordinator, 11.12.2026). Off until its
+ *      secret is set; the deletion does not depend on it.
  *   2. Bookings: the establishment keeps the date, the time and the number of
  *      guests; the name and the phone are wiped (the name lives on the users
  *      row; contact_phone is NOT NULL in the schema, so it becomes ''; the
@@ -86,6 +90,7 @@ import * as ReviewModel from '../models/reviewModel.js';
 import { enqueueAvatarDeletion } from '../models/avatarDeletionModel.js';
 import { BOOKING_TIME_ZONE } from '../models/bookingModel.js';
 import { invalidateAccountStatus, markSessionsRevoked } from './accountStatus.js';
+import { leaveReviewMarks } from './reviewAuthorMarks.js';
 import * as NotificationService from './notificationService.js';
 import { refreshEstablishmentPages } from './siteRefresh.js';
 import logger from '../utils/logger.js';
@@ -515,8 +520,9 @@ export const eraseTextsOfDeletedAuthors = async (db, reviewIds) => {
  * @param {Object} client - pg client inside a transaction
  * @param {Object} account - the locked row (lockAccount)
  * @param {Object} by - { userId } the person; { userId: null, label } a script
- * @returns {Promise<{counts: Object, cancelled: Array<Object>}>} the counts as
- *   journalled; the bookings it cancelled, for the notices after COMMIT
+ * @returns {Promise<{counts: Object, cancelled: Array<Object>, reviewMarks: number|null}>}
+ *   the counts as journalled; the bookings it cancelled, for the notices after
+ *   COMMIT; the marks left beside the reviews (leaveReviewMarks)
  */
 export const anonymiseAccount = async (
   client,
@@ -569,6 +575,9 @@ export const anonymiseAccount = async (
   // After the refresh tokens are gone, not before (markSessionsRevoked).
   const revokedAt = await markSessionsRevoked(client, userId);
 
+  // While the row still says who the person is.
+  const reviewMarks = await leaveReviewMarks(client, userId);
+
   // The row itself: nothing in it names the person or lets anyone in.
   await client.query(
     `UPDATE users
@@ -604,7 +613,7 @@ export const anonymiseAccount = async (
     new_data: label ? { ...counts, actor: label } : counts,
   });
 
-  return { counts, cancelled };
+  return { counts, cancelled, reviewMarks };
 };
 
 /**
@@ -663,6 +672,8 @@ export const deleteAccount = async (userId, rawConfirmation) => {
     await refreshEstablishmentPages();
   }
 
-  logger.info('Account deleted by its holder', { userId, ...outcome.counts });
+  logger.info('Account deleted by its holder', {
+    userId, ...outcome.counts, review_marks: outcome.reviewMarks,
+  });
   return { deleted: true, changed: true };
 };

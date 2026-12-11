@@ -107,6 +107,85 @@ describe('toUpdatePayload', () => {
 });
 
 /*
+ * Сохранение удаляет только то, что партнёр убрал сам (V5, 11.12.2026). Рядом с
+ * каждым списком файлов уходит список виденных — тех, про которые форма знает,
+ * что они лежат на сервере (`saved`). Сервер удаляет файл, только если он виден
+ * и в списке его нет. Как это живёт в мастере — cabinet-wizard-media.test.tsx.
+ */
+describe('toUpdatePayload — виденные файлы', () => {
+  const pdf = (url: string) => ({ url, thumbnail_url: url, preview_url: url, file_name: url });
+  const onServer = (): WizardFormState => ({
+    ...emptyForm(),
+    interiorPhotos: [{ url: 'i1.jpg' }, { url: 'i2.jpg' }],
+    menuPhotos: [{ url: 'm1.jpg' }, { url: 'm2.jpg' }],
+    menuPdfs: [pdf('menu.pdf')],
+    primaryPhotoUrl: 'i1.jpg',
+  });
+
+  it('виденные — файлы сервера, а не те, что сейчас в форме', () => {
+    const u = toUpdatePayload(
+      {
+        ...onServer(),
+        interiorPhotos: [{ url: 'i2.jpg' }, { url: 'i3.jpg' }],
+        menuPhotos: [{ url: 'm3.jpg' }, { url: 'm1.jpg' }],
+        menuPdfs: [pdf('menu2.pdf')],
+      },
+      onServer(),
+    );
+    expect(u.interior_photos).toEqual(['i2.jpg', 'i3.jpg']);
+    expect(u.interior_photos_seen).toEqual(['i1.jpg', 'i2.jpg']);
+    expect(u.menu_photos).toEqual(['m3.jpg', 'm1.jpg', 'menu2.pdf']);
+    expect(u.menu_photos_seen).toEqual(['m1.jpg', 'm2.jpg', 'menu.pdf']);
+  });
+
+  it('убрали всё — списки пусты, виденные на месте: сервер удалит ровно их', () => {
+    const u = toUpdatePayload(
+      { ...onServer(), interiorPhotos: [], menuPhotos: [], menuPdfs: [], primaryPhotoUrl: null },
+      onServer(),
+    );
+    expect(u.interior_photos).toEqual([]);
+    expect(u.interior_photos_seen).toEqual(['i1.jpg', 'i2.jpg']);
+    expect(u.menu_photos).toEqual([]);
+    expect(u.menu_photos_seen).toEqual(['m1.jpg', 'm2.jpg', 'menu.pdf']);
+  });
+
+  it.each([
+    ['нет `saved`', undefined],
+    ['`saved` — null', null],
+  ])('форма ничего не знает о сервере (%s) — пустые списки, а не пропуск поля', (_name, saved) => {
+    const u = toUpdatePayload(onServer(), saved);
+    expect(u.interior_photos_seen).toEqual([]);
+    expect(u.menu_photos_seen).toEqual([]);
+  });
+
+  it('PDF, приложенный формой к карточке сразу, виден — и в списке, и когда его из списка убрали', () => {
+    const attached = { ...onServer(), menuPdfs: [pdf('menu.pdf'), pdf('new.pdf')], attachedPdfUrls: ['new.pdf'] };
+    const all = ['m1.jpg', 'm2.jpg', 'menu.pdf', 'new.pdf'];
+    expect(toUpdatePayload(attached, onServer()).menu_photos_seen).toEqual(all);
+    const removed = { ...attached, menuPdfs: [pdf('menu.pdf')] };
+    expect(toUpdatePayload(removed, onServer()).menu_photos_seen).toEqual(all);
+
+    // Сохранилось с ним — виден как все, второй раз не назван.
+    expect(toUpdatePayload(removed, attached).menu_photos_seen).toEqual(all);
+    // Сохранилось без него — сервер его удалил, знать о нём больше нечего.
+    expect(toUpdatePayload(removed, removed).menu_photos_seen).toEqual(['m1.jpg', 'm2.jpg', 'menu.pdf']);
+  });
+
+  it('создание карточки виденных не называет: на сервере её ещё нет', () => {
+    const created = toCreatePayload(onServer());
+    expect('interior_photos_seen' in created).toBe(false);
+    expect('menu_photos_seen' in created).toBe(false);
+  });
+
+  it('обложка уходит, только если она не та, что на сервере', () => {
+    expect('primary_photo' in toUpdatePayload(onServer(), onServer())).toBe(false);
+    expect(toUpdatePayload({ ...onServer(), primaryPhotoUrl: 'i2.jpg' }, onServer()).primary_photo).toBe('i2.jpg');
+    // Убрали все фото — обложки нет, называть нечего.
+    expect('primary_photo' in toUpdatePayload({ ...onServer(), primaryPhotoUrl: null }, onServer())).toBe(false);
+  });
+});
+
+/*
  * Стёртое при правке доходит до сервера (сверка находок тестировщика с сайтом,
  * 18.10, пункт С7). Для сервера отсутствующее поле — «не менять», поэтому
  * стёртое шлётся явно: '' для описания, {} для удобств, null для телефона,

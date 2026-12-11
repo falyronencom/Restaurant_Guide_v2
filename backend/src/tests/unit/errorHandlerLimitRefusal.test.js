@@ -74,9 +74,21 @@ describe('429 предела: подробности и Retry-After', () => {
     expect(respond(withoutTerm).headers).toEqual({});
   });
 
-  test('подробности у других статусов (403, 409) не отдаются — как прежде', () => {
+  test('подробности отказа 403 не отдаются — как прежде', () => {
     expect(respond(new AppError('Нет доступа.', 403, 'FORBIDDEN', DETAILS)).body.error).toEqual({ code: 'FORBIDDEN' });
-    expect(respond(new AppError('Конфликт.', 409, 'CONFLICT', DETAILS)).body.error).toEqual({ code: 'CONFLICT' });
+  });
+
+  // С 11.12.2026 подробности отдаёт и 409: сайт по ним узнаёт, что прежний
+  // отзыв — с другой учётной записи (DUPLICATE_REVIEW). Отказ самой базы
+  // (23505) не наш: он цитирует строку таблицы.
+  test('409 отдаёт подробности своего отказа, но не отказа базы', () => {
+    expect(respond(new AppError('Конфликт.', 409, 'CONFLICT', { reason: 'other_account' })).body.error)
+      .toEqual({ code: 'CONFLICT', details: { reason: 'other_account' } });
+
+    const foreign = Object.assign(new Error('duplicate key value'), { code: '23505', details: { email: 'ivan@example.by' } });
+    const { status, body } = respond(foreign);
+    expect(status).toBe(409);
+    expect(body.error.details).toBeUndefined();
   });
 
   test('ошибка не-AppError со статусом 429 — ни подробностей, ни заголовка', () => {

@@ -30,6 +30,7 @@ export const TEST_STATE_TABLES = [
   'establishment_media_kinds_042',
   'establishment_media',
   'notifications',
+  'review_author_marks',
   'reviews',
   'device_tokens',
   'notification_preferences',
@@ -71,6 +72,7 @@ export const TABLE_TREES = {
     'establishment_media_kinds_042',
     'establishment_media',
     'notifications',
+    'review_author_marks',
     'reviews',
     'partner_documents',
     'subscriptions',
@@ -78,5 +80,5 @@ export const TABLE_TREES = {
     'menu_item_hidden_names',
     'establishments',
   ),
-  reviews: inListOrder('notifications', 'reviews'),
+  reviews: inListOrder('notifications', 'review_author_marks', 'reviews'),
 };

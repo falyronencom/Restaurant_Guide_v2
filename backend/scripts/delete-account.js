@@ -95,6 +95,7 @@ import {
   wasAccountDeleted,
 } from '../src/services/accountDeletionService.js';
 import { ACCOUNT_STATUS_TTL_MS } from '../src/services/accountStatus.js';
+import { reviewAuthorSecret } from '../src/services/reviewAuthorMarks.js';
 import { bookingCancelledNotice } from '../src/services/notificationService.js';
 import { refreshEstablishmentPages } from '../src/services/siteRefresh.js';
 
@@ -276,6 +277,10 @@ const main = async () => {
     console.log('   favourites, notices and unfinished drafts go; reviews stay under «Гость» (the text of hidden');
     console.log('   and deleted ones is erased); bookings keep date,');
     console.log('   time and guests, and those still ahead are cancelled — the establishment gets a notice.');
+    if (reviewAuthorSecret() === null) {
+      console.log('   No mark of the author will be left beside the reviews (REVIEW_AUTHOR_SECRET is not set here): the person');
+      console.log('   can review the same places again from a new account.');
+    }
     console.log('   This cannot be undone.');
 
     if (!skipConfirm && !(await confirm())) {
@@ -298,6 +303,10 @@ const main = async () => {
       + `${counts.review_texts_erased} hidden or deleted review text(s) erased, `
       + `${counts.bookings_cancelled} booking(s) ahead cancelled (${result.notices} establishment notice(s), no push), `
       + `${counts.favorites_removed} favourite(s) removed, ${counts.drafts_deleted} unfinished card(s) deleted; every session ended.`);
+    if (reviewAuthorSecret() !== null && result.outcome.reviewMarks === null) {
+      console.log('   No mark of the author was left beside the reviews — the server\'s line above says why: the person can '
+        + 'review the same places again from a new account.');
+    }
     console.log(`   The pictures in ${ownedFolders.avatars(target.id)} are queued: the server removes them from the cloud.`);
     console.log(`   A server process may let an old access token through for up to ${ACCOUNT_STATUS_TTL_MS / 1000} seconds.`);
     if (counts.reviews_kept > 0) {
