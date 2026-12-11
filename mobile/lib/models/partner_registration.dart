@@ -502,6 +502,43 @@ class PartnerRegistration {
     };
   }
 
+  /// Файлы меню — фото и PDF вместе: на сервере это одна корзина
+  /// `menu_photos`.
+  List<String> get menuFiles => [
+        ...menuPhotos,
+        ...menuPdfs.map((pdf) => pdf.url),
+      ];
+
+  /// Тело правки карточки (PUT). [saved] — какой карточка лежит на сервере,
+  /// насколько форма знает: последнее чтение или последнее своё удачное
+  /// сохранение; `null` — форма не знает ничего.
+  ///
+  /// **PDF меню** едут вместе с фото меню, в `menu_photos`. `menu_pdfs` — поле
+  /// только создания, правка его не читает: до 18.10.2026 PDF, добавленный при
+  /// правке, уходил этим полем, загружался в облако, а к карточке не
+  /// прикладывался.
+  ///
+  /// **Виденные файлы** (`…_seen`) идут рядом с каждым списком: файлы, про
+  /// которые форма знает, что они лежат на сервере. Сервер удаляет только
+  /// виденный файл, которого нет в списке, — партнёр убрал его в этой форме.
+  /// Файл, добавленный тем временем с компьютера, форма не видела, и он
+  /// остаётся. Пустой список не пропускается: без поля сервер удаляет всё,
+  /// чего нет в списке.
+  ///
+  /// **Обложка** — только сменённая в этой форме: иначе правка адреса
+  /// возвращала бы обложку, которую тем временем сменили с компьютера.
+  Map<String, dynamic> toUpdateJson({required PartnerRegistration? saved}) {
+    final json = copyWith(menuPhotos: menuFiles, menuPdfs: const []).toJson();
+    if (json.containsKey('interior_photos')) {
+      json['interior_photos_seen'] = saved?.interiorPhotos ?? const <String>[];
+    }
+    if (json.containsKey('menu_photos')) {
+      json['menu_photos_seen'] = saved?.menuFiles ?? const <String>[];
+    }
+    if (primaryPhotoUrl == saved?.primaryPhotoUrl) json.remove('primary_photo');
+    return json;
+  }
+
   /// Convert category ID to Russian name for backend
   static String _categoryIdToName(String id) {
     const mapping = {

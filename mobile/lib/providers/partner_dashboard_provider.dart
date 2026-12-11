@@ -251,14 +251,17 @@ class PartnerDashboardProvider with ChangeNotifier {
       if (index != -1) {
         // В ответе на правку нет `share_count` (он приходит только со списком):
         // без этого после сохранения значок на карточке показал бы 0.
-        _establishments[index] = updated.copyWith(
-          stats: updated.stats.withShares(_establishments[index].stats.shares),
-        );
+        final before = _establishments[index];
+        _establishments[index] = updated.filledFrom(before).copyWith(
+              stats: updated.stats.withShares(before.stats.shares),
+            );
       }
 
-      // Update selected if it's the same
-      if (_selectedEstablishment?.id == id) {
-        _selectedEstablishment = updated;
+      // Update selected if it's the same. Из открытой карточки раздел «Медиа»
+      // берёт фото и меню, а в ответе их нет.
+      final opened = _selectedEstablishment;
+      if (opened != null && opened.id == id) {
+        _selectedEstablishment = updated.filledFrom(opened);
       }
 
       notifyListeners();
