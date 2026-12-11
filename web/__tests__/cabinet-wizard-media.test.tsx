@@ -511,3 +511,45 @@ describe('А3 — обложка уходит, только если её сме
     expect(lastSave().primary_photo).toBe(TERRACE);
   });
 });
+
+describe('А4 — не больше 20 фото меню', () => {
+  const photos = (n: number) => Array.from({ length: n }, (_, i) => at(`dish-${i + 1}.jpg`));
+  const LIMIT = 'Достигнут лимит — максимум 20 фото.';
+
+  it('в карточке их уже 25: она открывается и сохраняется со всеми, 26-е не добавить', async () => {
+    await openCard({ menu_photos: photos(25) });
+    expect(screen.getByText('Фото меню — 25/20')).toBeInTheDocument();
+    expect(lastSave().menu_photos).toEqual(photos(25));
+
+    pick('menu', 'ещё.jpg');
+    await tick();
+    expect(screen.getByText(LIMIT)).toBeInTheDocument();
+    expect(uploadMock).not.toHaveBeenCalled();
+
+    describeCard('Новое описание');
+    await autosave();
+    expect(lastSave()).toMatchObject({ description: 'Новое описание', menu_photos: photos(25) });
+  });
+
+  it('их 19: из двух выбранных добавляется одно', async () => {
+    await openCard({ menu_photos: photos(19) });
+    expect(screen.getByText('Фото меню — 19/20')).toBeInTheDocument();
+
+    uploadMock.mockResolvedValue(uploaded(NEW_MENU));
+    pick('menu', 'a.jpg', 'b.jpg');
+    await autosave();
+    expect(uploadMock).toHaveBeenCalledTimes(1);
+    expect(lastSave().menu_photos).toEqual([...photos(19), NEW_MENU]);
+    expect(screen.getByText(LIMIT)).toBeInTheDocument();
+  });
+
+  it('фото заведения — по-прежнему до 30', async () => {
+    await openCard({ interior_photos: photos(20), primary_photo: { url: photos(1)[0], thumbnail_url: null } });
+
+    uploadMock.mockResolvedValueOnce(uploaded(NEW_HALL));
+    pick('interior', 'hall.jpg');
+    await autosave();
+    expect(screen.getByText('Фото заведения — 21/30')).toBeInTheDocument();
+    expect(lastSave().interior_photos).toEqual([...photos(20), NEW_HALL]);
+  });
+});

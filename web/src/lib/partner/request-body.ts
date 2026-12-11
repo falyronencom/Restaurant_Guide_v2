@@ -26,14 +26,15 @@ import { COOKIE_ACCESS, COOKIE_REFRESH } from '@/lib/auth/session';
  * The bound of the card form's body — the save (PUT) and the create (part Б of
  * «Кабинет партнёра на сайте», finding 4 of part 1: both routes read the body
  * whole before anything said a session was there, and without a bound). The
- * largest body the real form can build (measured 29.11.2026 by the form's own
+ * largest body the real form can build (measured 11.12.2026 by the form's own
  * serializers and the client's JSON.stringify — partner-form-body-bound.test.ts):
- * every media slot taken, every text at the length the server takes, written in
- * the costliest characters JSON makes, each link 512 bytes — 58 202 bytes for a
- * create, 52 962 for a save; with the texts in Russian at the same lengths and
- * links as an upload gives them (≈ 155 bytes) — 19 096 and 17 304. Room ×4.5
- * over the costliest: 256 KB. The API takes up to 10 MB (backend
- * errorHandler.js BODY_LIMIT_MB).
+ * every media slot taken — in a save by a new file in place of the one the
+ * server holds, so that the links of both go (V5) — every text at the length
+ * the server takes, written in the costliest characters JSON makes, each link
+ * 512 bytes — 53 052 bytes for a create, 75 668 for a save; with the texts in
+ * Russian at the same lengths and links as an upload gives them (≈ 155 bytes)
+ * — 17 675 and 24 481. Room ×3.4 over the costliest: 256 KB. The API takes up
+ * to 10 MB (backend errorHandler.js BODY_LIMIT_MB).
  */
 export const MAX_CARD_FORM_BODY_BYTES = 256 * 1024;
 
@@ -47,7 +48,7 @@ export const MAX_ACCOUNT_BODY_BYTES = 4 * 1024;
 
 /**
  * How long the whole of a body may take to arrive. The largest body the card
- * form really sends (≈ 19 KB) needs 10 kbit/s for it; before, a slow sender
+ * form really sends (≈ 24 KB) needs 13 kbit/s for it; before, a slow sender
  * was waited for until Node gave up on the request (300 s and up).
  */
 export const BODY_DEADLINE_MS = 15_000;

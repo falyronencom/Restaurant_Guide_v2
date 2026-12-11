@@ -180,12 +180,13 @@ export const BELARUS_PHONE_RE = /^\+375(25|29|33|44|1[5-7]|2[1-3])\d{7}$/;
 
 /**
  * Per-bucket media caps — mirror of the unified server MEDIA_LIMITS exported from
- * backend mediaService (9fcf6c5: {interior: 30, menu: 30}). No shared package
- * between targets (Brief 2 D1 — manual cross-target sync, like tokens.ts); keep
- * these in sync with the backend constant. Client-side guard only — the server
- * enforces the real cap on create/PUT-sync.
+ * backend mediaService ({interior: 30, menu: 20}; the 20 — V5, 11.12.2026, it
+ * was 30). No shared package between targets (Brief 2 D1 — manual cross-target
+ * sync, like tokens.ts); keep these in sync with the backend constant.
+ * Client-side guard only — the server enforces the real cap on create/PUT-sync.
+ * A card that holds more opens and saves with all it has; only adding stops.
  */
-export const MEDIA_LIMITS = { interior: 30, menu: 30 } as const;
+export const MEDIA_LIMITS = { interior: 30, menu: 20 } as const;
 export const MAX_MENU_PDFS = 2;
 
 // --- E1 procedural gate (sticky sidebar) ----------------------------------
