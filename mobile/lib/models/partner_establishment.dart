@@ -602,6 +602,30 @@ class PartnerEstablishment {
     );
   }
 
+  /// Карточка из ответа на сохранение: чего в ответе нет, остаётся каким было в
+  /// [before] — при последнем чтении.
+  ///
+  /// Чтение карточки партнёром добавляет к строке таблицы то, что лежит в
+  /// других: фото заведения, файлы меню, обложку, юридические данные. Ответ на
+  /// сохранение — одна строка, и [PartnerEstablishment.fromJson] читает
+  /// недостающее как пустое. Пустые списки фото на месте настоящих стоили бы
+  /// партнёру карточки: «Медиа» открылась бы пустой, он загрузил бы всё заново,
+  /// а сохранение стёрло бы прежнее.
+  ///
+  /// Списки, которые ответ несёт, берутся из него. Пустой список от
+  /// непришедшего не отличить — остаётся прочитанный: файл, убранный за это
+  /// время с компьютера, форма покажет, но сервер его не вернёт.
+  PartnerEstablishment filledFrom(PartnerEstablishment before) => copyWith(
+        primaryImageUrl: primaryImageUrl ?? before.primaryImageUrl,
+        interiorPhotos:
+            interiorPhotos.isNotEmpty ? interiorPhotos : before.interiorPhotos,
+        menuPhotos: menuPhotos.isNotEmpty ? menuPhotos : before.menuPhotos,
+        legalName: legalName ?? before.legalName,
+        unp: unp ?? before.unp,
+        contactPerson: contactPerson ?? before.contactPerson,
+        contactEmail: contactEmail ?? before.contactEmail,
+      );
+
   /// Когда карточку впервые одобрили. Значение, которое не разбирается как
   /// дата, всё равно значит «была на сайте»: правило удаления не должно
   /// открываться от формы поля — сервер такую карточку всё равно не удалит.
