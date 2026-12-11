@@ -8,7 +8,7 @@
  *
  * Базы этот файл не касается и тогда, когда то, что он стережёт, сломано: у
  * дочернего jest имя базы не тестовое — globalSetup.js с таким отказывается, —
- * а порт закрыт.
+ * а порт закрыт и по настройкам сервера, и по умолчанию самой библиотеки pg.
  */
 
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs';
@@ -31,6 +31,8 @@ const runJest = (...args) => runScript(JEST_BIN, args, {
     DB_HOST: '127.0.0.1',
     DB_PORT: '1',
     DB_NAME: 'nowhere',
+    PGHOST: '127.0.0.1',
+    PGPORT: '1',
   },
 });
 
@@ -81,12 +83,22 @@ describe('jest.config.js', () => {
 describe('no-database.js', () => {
   const REFUSAL = 'обратился к базе';
   const PROBE = `
+    import { spawnSync } from 'child_process';
     import pg from 'pg';
     import pool from '../../src/config/database.js';
 
-    test('отказ проглочен', async () => { await pool.query('SELECT 1').catch(() => {}); });
+    test('пул сервера', async () => { await pool.query('SELECT 1').catch(() => {}); });
     test('следующий', () => {});
-    test('свой клиент', async () => { await new pg.Client({ host: process.env.DB_HOST, port: 1 }).connect(); });
+    test('свой клиент', async () => { await new pg.Client().connect().catch(() => {}); });
+    test('свой пул', async () => { await new pg.Pool().query('SELECT 1').catch(() => {}); });
+    test('дочерний процесс', () => {
+      const script = "import pg from 'pg'; for (const host of [process.env.DB_HOST, undefined]) "
+        + "await new pg.Client({ host }).connect().catch((error) => console.log(error.message));";
+      const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+        env: { ...process.env }, encoding: 'utf8', timeout: 20000,
+      });
+      throw new Error(run.stdout + run.stderr);
+    });
   `;
   const LATE_PROBE = `
     import pool from '../../src/config/database.js';
@@ -127,8 +139,12 @@ describe('no-database.js', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  test('обращение к базе роняет тест и тогда, когда код отказ проглотил', () => {
-    expect(outcome['отказ проглочен']).toEqual({ status: 'failed', text: expect.stringContaining(REFUSAL) });
+  test.each([
+    ['через пул сервера', 'пул сервера'],
+    ['своим клиентом pg без адреса', 'свой клиент'],
+    ['своим пулом pg без адреса', 'свой пул'],
+  ])('обращение к базе %s роняет тест и тогда, когда код отказ проглотил', (_way, probe) => {
+    expect(outcome[probe]).toEqual({ status: 'failed', text: expect.stringContaining(REFUSAL) });
   });
 
   test('следующий тест оно не роняет', () => {
@@ -140,7 +156,8 @@ describe('no-database.js', () => {
     expect(lateFile.status).toBe('failed');
   });
 
-  test('свой клиент по настройкам базы получает отказ с понятным именем', () => {
-    expect(outcome['свой клиент'].text).toContain('/unit-tests-run-without-the-database');
+  test('дочерний процесс с окружением теста не находит базы — ни по настройкам, ни по умолчанию pg', () => {
+    expect(outcome['дочерний процесс'].text.match(/connect ENOENT \/unit-tests-run-without-the-database/g))
+      .toHaveLength(2);
   });
 });

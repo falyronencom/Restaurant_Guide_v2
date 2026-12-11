@@ -5,23 +5,37 @@
  * it is. A test that does go there fails, whether or not the code under test
  * swallows the refusal: a fire-and-forget write logs the error and goes on.
  *
- * Runs after setup.js, which has loaded config/database.js: the pool closed
- * here is the one the code under test gets.
+ * The pg library itself is closed, and with it the server's pool and any client
+ * or pool of the test's own. jest loads the library anew for every test file:
+ * the files of the `database` project get it open.
+ *
+ * Not caught:
+ * - a child process has a library of its own. With `process.env` passed to it,
+ *   it gets an address that does not exist (below); without, it gets the
+ *   environment of jest itself, not the copy this file changes, and may reach
+ *   the database;
+ * - a call made after the file has ended: refused, but no test is left to fail;
+ * - the library loaded once more after jest.resetModules() is open again, with
+ *   the same address that does not exist unless the caller names one.
  */
 
-import pool from '../config/database.js';
+import pg from 'pg';
+import { fakePostgresPorts } from './utils/fakePostgresTls.js';
 
-// What does not go through that pool — a client of its own, the module loaded
-// again after jest.resetModules(), a child process started with `process.env` —
-// gets a socket path that does not exist: refused at once, and the name is in
-// the error. A child started without `env` is not reached: node gives it the
-// environment of jest itself, not the copy this file changes.
-process.env.DB_HOST = '/unit-tests-run-without-the-database';
+// The server's settings (config/database.js) and the library's own default.
+const NOWHERE = '/unit-tests-run-without-the-database';
+process.env.DB_HOST = NOWHERE;
+process.env.PGHOST = NOWHERE;
 
 let reached = null;
 
-// pool.query() asks for its connection here too, with a callback.
-pool.connect = (callback) => {
+const { connect } = pg.Client.prototype;
+
+// A pool connects through its clients, with a callback.
+pg.Client.prototype.connect = function refuse(callback) {
+  // The stand-in a test has started itself (utils/fakePostgresTls.js).
+  if (fakePostgresPorts.has(this.port)) return connect.call(this, callback);
+
   const error = new Error(
     'Тест из src/tests/unit обратился к базе, а эти тесты идут без неё (src/tests/no-database.js). '
     + 'Подмени модуль, который к ней ходит (jest.unstable_mockModule), или перенеси тест в src/tests/integration.',

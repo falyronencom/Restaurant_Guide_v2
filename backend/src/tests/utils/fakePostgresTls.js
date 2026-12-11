@@ -97,6 +97,12 @@ const errorResponse = (message) => {
 };
 
 /**
+ * The ports of the stand-ins now running — the only addresses the pg library
+ * may reach in a unit test (tests/no-database.js).
+ */
+export const fakePostgresPorts = new Set();
+
+/**
  * @param {{ certPem: string, keyPem: string }} certificate
  * @returns {Promise<{ port: number, received: Buffer[], sslRequests: number, close: () => Promise<void> }>}
  */
@@ -123,11 +129,14 @@ export const startFakePostgres = async ({ certPem, keyPem }) => {
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  fakePostgresPorts.add(port);
   return {
-    port: server.address().port,
+    port,
     get received() { return state.received; },
     get sslRequests() { return state.sslRequests; },
     close: () => new Promise((resolve) => {
+      fakePostgresPorts.delete(port);
       sockets.forEach((socket) => socket.destroy());
       server.close(() => resolve());
     }),
