@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 
+import { SUPPORT_EMAIL } from '@/lib/account/deletion';
 import { mayDropCachedPage } from '@/lib/cached-page-drops';
 import { isDetailPath } from '@/lib/detail-path';
 
@@ -278,7 +279,7 @@ async function emailNotVerifiedRefusal(
 
 function mapReviewError(
   err: unknown,
-  messageFor: (code: string | undefined, status: number) => string,
+  messageFor: (code: string | undefined, status: number, details?: unknown) => string,
 ): ReviewActionResult {
   if (err instanceof ApiError) {
     if (err.errorCode === 'VALIDATION_ERROR') {
@@ -292,7 +293,7 @@ function mapReviewError(
     return {
       ok: false,
       code: err.errorCode ?? `HTTP_${err.statusCode}`,
-      message: messageFor(err.errorCode, err.statusCode),
+      message: messageFor(err.errorCode, err.statusCode, err.details),
     };
   }
   return {
@@ -328,12 +329,32 @@ function mapValidationDetails(
   return Object.keys(fieldErrors).length > 0 ? fieldErrors : undefined;
 }
 
+/**
+ * The earlier review stands under another account of the same person — deleted
+ * since, or on the same mailbox (backend services/reviewService.js,
+ * DUPLICATE_REASON_OTHER_ACCOUNT). «Вы уже оставили отзыв» would send the
+ * person looking for a review this account does not have. The words are the
+ * server's own (REVIEW_REFUSALS.DUPLICATE_REVIEW_OTHER_ACCOUNT), approved by
+ * the Coordinator on 11.12.2026; the address is for the one whose mailbox had
+ * another holder before.
+ */
+const REVIEWED_FROM_ANOTHER_ACCOUNT =
+  'Вы уже оставляли отзыв этому заведению с другой учётной записи. '
+  + `От одного человека принимается один отзыв. Если это ошибка, напишите нам: ${SUPPORT_EMAIL}`;
+
+function isOtherAccount(details: unknown): boolean {
+  return typeof details === 'object' && details !== null
+    && (details as { reason?: unknown }).reason === 'other_account';
+}
+
 function messageForCreateCode(
   code: string | undefined,
   status: number,
+  details?: unknown,
 ): string {
   switch (code) {
     case 'DUPLICATE_REVIEW':
+      if (isOtherAccount(details)) return REVIEWED_FROM_ANOTHER_ACCOUNT;
       // One-per-establishment. The CTA normally hides create when the user's
       // review is in the loaded set; this is the graceful fallback when it isn't
       // (own review beyond the top-5 — Discovery). Also reached after a delete:
