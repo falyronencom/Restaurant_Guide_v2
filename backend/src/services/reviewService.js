@@ -13,9 +13,10 @@
 import * as ReviewModel from '../models/reviewModel.js';
 import { publicAuthorId } from '../projections/reviewProjections.js';
 import * as NotificationService from './notificationService.js';
+import { reviewedFromAnotherAccount } from './reviewAuthorMarks.js';
 import { AppError } from '../middleware/errorHandler.js';
 import logger from '../utils/logger.js';
-import { ACCOUNT_INACTIVE_TEXT } from '../constants/authRefusals.js';
+import { ACCOUNT_INACTIVE_TEXT, SUPPORT_EMAIL } from '../constants/authRefusals.js';
 import { holdActiveAccount } from '../models/activeAccountSql.js';
 import { incrementWithExpiry, decrement, getCounter } from '../config/redis.js';
 import { secondsUntilMinskMidnight } from '../utils/minskDay.js';
@@ -64,7 +65,20 @@ export const REVIEW_REFUSALS = Object.freeze({
   DUPLICATE_REVIEW: 'Вы уже оставляли отзыв об этом заведении — от одного человека принимается один отзыв. '
     + 'Свой отзыв можно изменить в разделе «Мои отзывы». '
     + 'Если прежний отзыв скрыт модератором или удалён, новый написать нельзя.',
+  // Тот же код 409 DUPLICATE_REVIEW, но прежний отзыв — с другой учётной
+  // записи: удалённой или заведённой на тот же ящик (reviewAuthorMarks.js).
+  // «Мои отзывы» здесь не помогут — прежнего отзыва там нет; поддержка — для
+  // того, кому ящик достался от прежнего хозяина.
+  DUPLICATE_REVIEW_OTHER_ACCOUNT: 'Вы уже оставляли отзыв этому заведению с другой учётной записи. '
+    + `От одного человека принимается один отзыв. Если это ошибка, напишите нам: ${SUPPORT_EMAIL}`,
 });
+
+/**
+ * `details.reason` of the 409 DUPLICATE_REVIEW whose earlier review is another
+ * account's: the clients show their own words for the code, and by this they
+ * tell the case where «Мои отзывы» would mislead.
+ */
+export const DUPLICATE_REASON_OTHER_ACCOUNT = 'other_account';
 
 /**
  * What the guest reads when the card is not in the catalogue — on moderation,
@@ -129,7 +143,8 @@ export const storedReviewText = (content) => {
  * - The user's e-mail is confirmed (a new review only; editing and deleting
  *   one's own review and the owner's reply are not checked)
  * - Establishment must exist and be shown in the catalogue (status 'active')
- * - User can only have one active review per establishment (enforced by unique constraint)
+ * - User can only have one active review per establishment (enforced by unique constraint),
+ *   counting those left from another account of the same person (reviewAuthorMarks.js)
  * - User cannot exceed rate limit of 10 reviews per day
  * - Review content is optional; its length is checked by the validator, and
  *   no text is stored as NULL (storedReviewText)
@@ -213,6 +228,15 @@ export const createReview = async (reviewData) => {
   if (existingReview) {
     await decrement(rateLimitKey);
     throw new AppError(REVIEW_REFUSALS.DUPLICATE_REVIEW, 409, 'DUPLICATE_REVIEW');
+  }
+  if (await reviewedFromAnotherAccount(user_id, establishment_id)) {
+    await decrement(rateLimitKey);
+    throw new AppError(
+      REVIEW_REFUSALS.DUPLICATE_REVIEW_OTHER_ACCOUNT,
+      409,
+      'DUPLICATE_REVIEW',
+      { reason: DUPLICATE_REASON_OTHER_ACCOUNT },
+    );
   }
 
   // Step 5: Create review and update aggregates in ONE transaction: either
