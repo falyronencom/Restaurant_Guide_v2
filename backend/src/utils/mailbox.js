@@ -1,13 +1,15 @@
 /**
  * One mailbox — one key, however its address is written. For comparing people
- * only: «one person, one review» (services/reviewAuthorMarks.js). It is not the
- * form accounts are stored or signed in by (validators/authValidation.js,
+ * only: «one person, one review» (services/reviewAuthorMarks.js) and a blocked
+ * person coming back (services/blockedPersonMarks.js). It is not the form
+ * accounts are stored or signed in by (validators/authValidation.js,
  * services/authService.js) — those keep the address as they always have.
  *
  *   - letter case and surrounding spaces aside;
  *   - a «+tag» dropped, at any provider: ivan+1@example.com and
- *     ivan@example.com receive in one mailbox. A mail system where «+» is part of the login is
- *     a rarity, and the cost there is one review of one place;
+ *     ivan@example.com receive in one mailbox. A mail system where «+» is part
+ *     of the login is a rarity, and the cost there is one review of one place —
+ *     or a new account, if the neighbour was blocked and then deleted;
  *   - Gmail: dots do not count, googlemail.com is gmail.com;
  *   - Yandex: its domains listed below are one, a dot and a hyphen in the login
  *     are one character (Yandex ID help, «Регистрация аккаунта»). The domains

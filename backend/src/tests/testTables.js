@@ -44,6 +44,7 @@ export const TEST_STATE_TABLES = [
   'refresh_tokens',
   'avatar_deletions',
   'avatar_file_deletions',
+  'blocked_person_marks',
   'users',
 ];
 

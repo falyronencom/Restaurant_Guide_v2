@@ -34,7 +34,8 @@
  * The switch. REVIEW_AUTHOR_SECRET is at once the secret and the switch: not
  * set (or shorter than 32 characters) — no marks are left and none are looked
  * up, and the table of migration 044 is not touched. Marks made under one
- * secret do not match under another: changing it forgets the old ones.
+ * secret do not match under another: changing it forgets the old ones. The
+ * marks of blocked people (blockedPersonMarks.js) are under it as well.
  *
  * A refusal by mistake (the mailbox had another holder before): the operator
  * removes the marks of the place's reviews —
@@ -55,8 +56,8 @@ import { mailboxKey } from '../utils/mailbox.js';
 /** Below this the secret counts as not set (a random 32 bytes are 44 in base64). */
 export const MIN_SECRET_LENGTH = 32;
 
-/** PostgreSQL undefined_table: the schema predates migration 044. */
-const UNDEFINED_TABLE = '42P01';
+/** PostgreSQL undefined_table: the schema predates migration 044 (or 045 — blockedPersonMarks.js). */
+export const UNDEFINED_TABLE = '42P01';
 
 /** The providers whose account number identifies a person. */
 const PROVIDERS = new Set(['google', 'yandex']);
@@ -74,12 +75,12 @@ export const reviewAuthorSecret = (env = process.env) => {
 };
 
 /**
- * What a person is recognised by.
+ * What a person is recognised by — here and in blockedPersonMarks.js.
  *
  * @param {Object} account - { auth_method, oauth_provider_id, email, email_verified }
  * @returns {string[]}
  */
-const identitiesOf = (account) => {
+export const identitiesOf = (account) => {
   const identities = [];
   if (PROVIDERS.has(account.auth_method) && account.oauth_provider_id) {
     identities.push(`${account.auth_method}:${account.oauth_provider_id}`);
@@ -90,6 +91,17 @@ const identitiesOf = (account) => {
 };
 
 /**
+ * One mark: an HMAC of `parts`, the first of which says what kind of mark it
+ * is. As JSON: no two different inputs spell the same text.
+ *
+ * @param {string} secret
+ * @param {string[]} parts
+ * @returns {Buffer} 32 bytes
+ */
+export const markUnder = (secret, parts) =>
+  createHmac('sha256', secret).update(JSON.stringify(parts), 'utf8').digest();
+
+/**
  * The marks of a person at a place: one per identity.
  *
  * @param {string} secret
@@ -98,14 +110,13 @@ const identitiesOf = (account) => {
  * @returns {Buffer[]} 32 bytes each
  */
 export const marksOf = (secret, account, establishmentId) => identitiesOf(account).map(
-  (identity) => createHmac('sha256', secret)
-    // As JSON: no two different inputs spell the same text. The id in lower
-    // case: a request may name the place in capitals, the database never does.
-    .update(JSON.stringify(['review-author', identity, establishmentId.toLowerCase()]), 'utf8')
-    .digest(),
+  // The id in lower case: a request may name the place in capitals, the
+  // database never does.
+  (identity) => markUnder(secret, ['review-author', identity, establishmentId.toLowerCase()]),
 );
 
-const IDENTITY_SQL = 'SELECT auth_method, oauth_provider_id, email, email_verified FROM users WHERE id = $1';
+/** The account as identitiesOf reads it. */
+export const IDENTITY_SQL = 'SELECT auth_method, oauth_provider_id, email, email_verified FROM users WHERE id = $1';
 
 /**
  * Leave a mark beside each review of an account being deleted. Inside the

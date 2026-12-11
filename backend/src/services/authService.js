@@ -60,6 +60,7 @@ import {
 import { sendVerificationCodeEmail, sendPasswordResetEmail } from './emailService.js';
 import { AVATAR_FILE_REASONS } from '../models/avatarFileDeletionModel.js';
 import { forgetApproval, retireAvatarFile } from './avatarFiles.js';
+import { isBlockedMailbox, isBlockedPerson } from './blockedPersonMarks.js';
 
 /**
  * Argon2id Parameters
@@ -1310,6 +1311,12 @@ async function takeOverUnverifiedAccount(existingUser, { provider, providerId, n
  * link creates no account and neither spends the limit nor meets it. A refusal
  * throws OAUTH_REGISTRATION_LIMIT with `refusal`; nothing is written.
  *
+ * A person a moderator blocked, whose account support has deleted since, is
+ * refused as that account would be — ACCOUNT_DEACTIVATED, nothing written —
+ * wherever this sign-in is the first to prove something of them for the
+ * account: the provider's account in 2 and 3, the address in 2c and 3 and
+ * where 1 confirms it (blockedPersonMarks.js).
+ *
  * @param {Object} providerData - Normalized data from oauthService
  * @param {string} providerData.providerId - External user ID from provider
  * @param {string} providerData.email - User's email from provider
@@ -1328,6 +1335,13 @@ export async function authenticateWithOAuth(providerData, { reserveNewAccount })
   // never refuses a login: cleaned, or the neutral fallback (utils/userName.js).
   // Only a new account and a taken-over record write it.
   const name = providerDisplayName(providerData.name);
+
+  /** `proven` — what this sign-in is the first to prove (see above). */
+  const refuseIfBlocked = async (proven) => {
+    if (!(await isBlockedPerson(proven))) return;
+    logger.warn('OAuth login refused: the person was blocked, and the blocked account deleted since', { provider });
+    throw new Error('ACCOUNT_DEACTIVATED');
+  };
 
   try {
     // 1. Look up existing OAuth user by provider + providerId
@@ -1355,6 +1369,11 @@ export async function authenticateWithOAuth(providerData, { reserveNewAccount })
 
       if (!user.is_active) {
         throw new Error('ACCOUNT_DEACTIVATED');
+      }
+
+      // This login is about to confirm the account's address (below).
+      if (emailVerified === true && !user.email_verified && user.email === email.toLowerCase().trim()) {
+        await refuseIfBlocked({ email });
       }
 
       // Existing OAuth user — update last_login_at and return. Only while the
@@ -1442,6 +1461,10 @@ export async function authenticateWithOAuth(providerData, { reserveNewAccount })
         throw new Error('ACCOUNT_DEACTIVATED');
       }
 
+      // Neither handed over nor linked to a blocked person. An address this
+      // account has confirmed before says nothing new of its holder.
+      await refuseIfBlocked({ provider, providerId, email: existingUser.email_verified ? null : email });
+
       // A panel account (admin, viewer) or a service account (the seed house)
       // is never handed over and never linked: it is created by the operator
       // and signs in by password only. Linking would give whoever controls the
@@ -1514,7 +1537,9 @@ export async function authenticateWithOAuth(providerData, { reserveNewAccount })
       };
     }
 
-    // 3. No match → create new user, within the address's day of new accounts
+    // 3. No match → create new user, within the address's day of new accounts.
+    // A blocked person makes none, and spends none of the day.
+    await refuseIfBlocked({ provider, providerId, email: emailVerified ? email : null });
     const registration = await reserveNewAccount();
     if (!registration.granted) {
       throw Object.assign(new Error('OAUTH_REGISTRATION_LIMIT'), { refusal: registration });
@@ -1951,12 +1976,16 @@ export async function issueEmailVerificationCode(userId) {
  * retires it); no active code — INVALID_OR_EXPIRED_CODE, so also after the
  * last attempt and for the second of two right codes sent together;
  * TOO_MANY_ATTEMPTS — an active code with no attempts left, which only the
- * counting before spendCodeAttempt could leave (it is retired then).
+ * counting before spendCodeAttempt could leave (it is retired then);
+ * ACCOUNT_DEACTIVATED — the right code, in the mailbox of a person a moderator
+ * blocked and whose account support has deleted since (blockedPersonMarks.js):
+ * the address stays unconfirmed.
  *
  * @param {string} userId
  * @param {string} code - 6-digit string
  * @returns {Promise<Object>} Updated user record
- * @throws {Error} 'INVALID_OR_EXPIRED_CODE' | 'TOO_MANY_ATTEMPTS' | 'INVALID_CODE' | 'USER_NOT_FOUND'
+ * @throws {Error} 'INVALID_OR_EXPIRED_CODE' | 'TOO_MANY_ATTEMPTS' | 'INVALID_CODE' |
+ *   'ACCOUNT_DEACTIVATED' | 'USER_NOT_FOUND'
  */
 export async function verifyEmailCode(userId, code) {
   const attempt = await spendCodeAttempt(userId, code);
@@ -1974,6 +2003,13 @@ export async function verifyEmailCode(userId, code) {
 
   if (!attempt.matched) {
     throw new Error('INVALID_CODE');
+  }
+
+  // Not before the right code: whoever typed someone else's address must not
+  // learn that its owner was blocked.
+  if (await isBlockedMailbox(userId)) {
+    logger.warn('Email not verified: the person was blocked, and the blocked account deleted since', { userId });
+    throw new Error('ACCOUNT_DEACTIVATED');
   }
 
   // The right code, consumed by this request's statement: confirm the e-mail.

@@ -76,6 +76,12 @@
  * its list in its own entry (adminUserService). The panel reads it to refuse
  * blocking, switching on or renaming the shell (wasAccountDeleted).
  *
+ * A person a moderator blocked does not come back this way: the operator's
+ * deletion of their account leaves a mark of them — no name, no address — by
+ * which a new account with the same address, Google or Yandex is refused
+ * (blockedPersonMarks.js, Coordinator, 11.12.2026). Off until its secret is
+ * set, like the marks beside reviews; the deletion does not depend on it.
+ *
  * Not deleted here: panel accounts and service accounts — their access is the
  * operator's (config/serviceAccounts.js).
  *
@@ -91,6 +97,7 @@ import { enqueueAvatarDeletion } from '../models/avatarDeletionModel.js';
 import { BOOKING_TIME_ZONE } from '../models/bookingModel.js';
 import { invalidateAccountStatus, markSessionsRevoked } from './accountStatus.js';
 import { leaveReviewMarks } from './reviewAuthorMarks.js';
+import { leaveBlockMarks } from './blockedPersonMarks.js';
 import * as NotificationService from './notificationService.js';
 import { refreshEstablishmentPages } from './siteRefresh.js';
 import logger from '../utils/logger.js';
@@ -520,9 +527,10 @@ export const eraseTextsOfDeletedAuthors = async (db, reviewIds) => {
  * @param {Object} client - pg client inside a transaction
  * @param {Object} account - the locked row (lockAccount)
  * @param {Object} by - { userId } the person; { userId: null, label } a script
- * @returns {Promise<{counts: Object, cancelled: Array<Object>, reviewMarks: number|null}>}
+ * @returns {Promise<{counts: Object, cancelled: Array<Object>, reviewMarks: number|null, blockMarks: number|null}>}
  *   the counts as journalled; the bookings it cancelled, for the notices after
- *   COMMIT; the marks left beside the reviews (leaveReviewMarks)
+ *   COMMIT; the marks left beside the reviews (leaveReviewMarks) and of a
+ *   blocked person (leaveBlockMarks)
  */
 export const anonymiseAccount = async (
   client,
@@ -575,8 +583,9 @@ export const anonymiseAccount = async (
   // After the refresh tokens are gone, not before (markSessionsRevoked).
   const revokedAt = await markSessionsRevoked(client, userId);
 
-  // While the row still says who the person is.
+  // While the row still says who the person is — and that they are blocked.
   const reviewMarks = await leaveReviewMarks(client, userId);
+  const blockMarks = await leaveBlockMarks(client, userId);
 
   // The row itself: nothing in it names the person or lets anyone in.
   await client.query(
@@ -613,7 +622,9 @@ export const anonymiseAccount = async (
     new_data: label ? { ...counts, actor: label } : counts,
   });
 
-  return { counts, cancelled, reviewMarks };
+  return {
+    counts, cancelled, reviewMarks, blockMarks,
+  };
 };
 
 /**

@@ -353,7 +353,8 @@ const startServer = async () => {
     }
 
     // Whether a deleted account leaves marks beside its reviews
-    // (services/reviewAuthorMarks.js): the secret is the switch. Never a value.
+    // (services/reviewAuthorMarks.js) and a blocked one a mark of its holder
+    // (services/blockedPersonMarks.js): the secret is the switch. Never a value.
     logger.info('Review author marks resolved', { on: reviewAuthorSecret() !== null });
     if (process.env.REVIEW_AUTHOR_SECRET && reviewAuthorSecret() === null) {
       logger.warn('REVIEW_AUTHOR_SECRET is too short and is ignored: review author marks are off');

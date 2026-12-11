@@ -172,6 +172,25 @@ describe('authenticateWithOAuth', () => {
     expect(linked()).toBe(false); // not linked (the pool)
     expect(getClient).not.toHaveBeenCalled(); // not taken over (the takeover runs in a transaction)
   });
+
+  // A person a moderator blocked, whose account support has deleted since
+  // (services/blockedPersonMarks.js): the paths, on the real database —
+  // integration/blocked-person-return.test.js.
+  test('a blocked person making a new account is refused before the day of new accounts is spent', async () => {
+    process.env.REVIEW_AUTHOR_SECRET = 'test-only-review-author-secret-0123456789';
+    try {
+      pool.query.mockImplementation((sql) => Promise.resolve({
+        rows: sql.includes('blocked_person_marks') ? [{ known: true }] : [],
+      }));
+
+      await expect(signIn(yandexProvider())).rejects.toThrow('ACCOUNT_DEACTIVATED');
+
+      expect(registration.reserveNewAccount).not.toHaveBeenCalled();
+      expect(insertedUsers()).toBe(false);
+    } finally {
+      process.env.REVIEW_AUTHOR_SECRET = '';
+    }
+  });
 });
 
 // Until 30.10.2026 three of these lines wrote the person's address: the
