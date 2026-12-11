@@ -17,9 +17,10 @@ import { join, resolve } from 'node:path';
 
 import nextConfig from '../next.config';
 
-/** The bound of the site, in bytes: its setting is so many kilobytes — "64kb". */
 const SETTING = nextConfig.experimental?.serverActions?.bodySizeLimit;
-const BOUND = Number(/^(\d+)kb$/.exec(String(SETTING))?.[1]) * 1024;
+const [, size, unit] = /^(\d+)(kb|mb)$/.exec(String(SETTING)) ?? [];
+/** The bound of the site, in bytes. */
+const BOUND = Number(size) * (unit === 'mb' ? 1024 * 1024 : 1024);
 /** How many times over the largest of the forms fits. */
 const ROOM = 4;
 /** The hearts of as many cards on one page; the catalogue is far from it. */

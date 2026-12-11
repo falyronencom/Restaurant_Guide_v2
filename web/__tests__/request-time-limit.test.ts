@@ -61,7 +61,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
       res.setHeader('x-body', size);
     } catch (error) {
       const { name, stack } = error as Error;
-      brokenOff.push(`${url}: ${stack ?? name}`);
+      brokenOff.push(`${url}: ${name}; ${stack}`);
       return;
     }
   }
@@ -182,7 +182,8 @@ describe('a request that is not all here by the limit', () => {
     clearInterval(going);
     expect(closedAfter).toBeGreaterThanOrEqual(AT_THE_LIMIT);
     expect(slow.answer).toBe('');
-    expect(brokenOff).toEqual(['/form: AbortError']); // so it is for the route; Next does not log these
+    // So it is for the route; Next does not log an AbortError.
+    expect(brokenOff).toEqual(['/form: AbortError; AbortError: The request took too long to arrive.']);
   });
 
   it('is let go at the limit — not before, not after', async () => {

@@ -50,7 +50,8 @@ function isUpload({ method, url = '' }: IncomingMessage): boolean {
  * (a form sent before its page came alive), it takes a line, not a stack.
  */
 function tooLong(): Error {
-  return Object.assign(new Error('The request took too long to arrive.'), { name: 'AbortError', stack: undefined });
+  const message = 'The request took too long to arrive.';
+  return Object.assign(new Error(message), { name: 'AbortError', stack: `AbortError: ${message}` });
 }
 
 /** Puts the limit in place for the HTTP servers of this process; returns how to lift it, for the tests. */
