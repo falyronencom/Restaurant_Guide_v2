@@ -457,7 +457,7 @@ const snapshot = async ({ root, apply, requested }) => {
 
   console.log('  строк по таблицам (в снимке):');
   for (const [t, n] of Object.entries(counts)) {
-    const note = EXCLUDED_DATA_TABLES.includes(t.replace(/^public\./, '')) ? '  ← данные не в дампе (секреты открытым текстом)' : '';
+    const note = EXCLUDED_DATA_TABLES.includes(t.replace(/^public\./, '')) ? '  ← данные не в дампе (EXCLUDED_DATA_TABLES)' : '';
     const drift = after && after[t] !== n ? `  ⚠ после снимка: ${after[t]}` : '';
     console.log(`    ${t.padEnd(38)} ${String(n).padStart(7)}${note}${drift}`);
   }

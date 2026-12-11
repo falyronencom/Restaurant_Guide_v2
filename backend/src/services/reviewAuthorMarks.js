@@ -18,10 +18,12 @@
  * («google» + its number) and a confirmed address — one mark for each. An
  * unconfirmed address makes none: anyone may name someone else's, and its
  * owner would be refused a review they never wrote. The place is part of what
- * is hashed, so the marks of one person at two places have nothing in common,
- * and a mark answers one question only: is this the author of that review. It
- * cannot be turned back into an address; whoever holds both the database and
- * the secret can only test a guess.
+ * is hashed, so the marks of one person at two places have nothing in common.
+ * A mark cannot be turned back into an address; whoever holds both the database
+ * and the secret can test a guess — and a guess that holds names the author of
+ * everything the deleted account's row still carries: its other reviews and
+ * its bookings (reviews.user_id stays). Hence the secret outside the database,
+ * and the table outside the production snapshots.
  *
  * Which reviews. Every one but those the person deleted themself: those they
  * have taken back, and at most one review of theirs is ever in the rating. One
@@ -33,6 +35,13 @@
  * set (or shorter than 32 characters) — no marks are left and none are looked
  * up, and the table of migration 044 is not touched. Marks made under one
  * secret do not match under another: changing it forgets the old ones.
+ *
+ * A refusal by mistake (the mailbox had another holder before): the operator
+ * removes the marks of the place's reviews —
+ *   DELETE FROM review_author_marks m USING reviews r
+ *    WHERE r.id = m.review_id AND r.establishment_id = '<place>';
+ * no secret is needed, and the price is the other deleted authors of that one
+ * place.
  *
  * The deletion of an account never depends on any of this: whatever fails here
  * is undone to a savepoint and costs a line in the log.

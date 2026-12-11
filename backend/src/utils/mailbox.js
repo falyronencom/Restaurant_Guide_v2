@@ -6,16 +6,17 @@
  *
  *   - letter case and surrounding spaces aside;
  *   - a «+tag» dropped, at any provider: ivan+1@gmail.com and ivan@gmail.com
- *     receive in one mailbox;
+ *     receive in one mailbox. A mail system where «+» is part of the login is
+ *     a rarity, and the cost there is one review of one place;
  *   - Gmail: dots do not count, googlemail.com is gmail.com;
- *   - Yandex: every domain of the mail is one, a dot and a hyphen in the login
+ *   - Yandex: its domains listed below are one, a dot and a hyphen in the login
  *     are one character (Yandex ID help, «Регистрация аккаунта»). The domains
  *     are those the registration already rewrites to yandex.ru (validator's
  *     normalizeEmail); a sign-in through Yandex does not rewrite them, so one
  *     mailbox may stand in users.email in two forms.
  *
- * Where a provider's own rules are not known, two spellings stay two mailboxes:
- * a wrong «the same» would refuse an innocent person.
+ * Nothing else is guessed: two spellings stay two mailboxes, for a wrong «the
+ * same» refuses an innocent person.
  */
 
 const GMAIL_DOMAINS = new Set(['gmail.com', 'googlemail.com']);
