@@ -5,7 +5,8 @@
  *
  * Runs inside each test file's context. The one-time global baseline
  * (database truncate) lives in globalSetup.js, which Jest invokes once in a
- * separate context before the whole run — see jest.config.js `globalSetup`.
+ * separate context before a run that has database tests — see jest.config.js
+ * `globalSetup`.
  */
 
 import logger from '../utils/logger.js';

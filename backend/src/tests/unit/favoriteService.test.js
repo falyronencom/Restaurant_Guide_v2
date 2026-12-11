@@ -20,6 +20,11 @@ jest.unstable_mockModule('../../models/favoriteModel.js', () => ({
   getEstablishmentFavoriteCount: jest.fn().mockResolvedValue(0),
 }));
 
+// The per-day count of favorites is the model's business: it goes to the database.
+jest.unstable_mockModule('../../models/partnerAnalyticsModel.js', () => ({
+  trackFavorite: async () => {},
+}));
+
 jest.unstable_mockModule('../../utils/logger.js', () => ({
   default: {
     info: jest.fn(),

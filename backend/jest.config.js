@@ -7,9 +7,18 @@
  * - Database cleanup before/after tests
  * - Coverage reporting
  * - Sequential test execution (important for database tests)
+ *
+ * Two projects, split by folder, one run:
+ * - `unit`: src/tests/unit — without the database. Nothing is truncated or
+ *   connected to when only these files run; a file here that goes to the
+ *   database fails (src/tests/no-database.js);
+ * - `database`: every other test file, whatever its folder — with the global
+ *   baseline. Jest runs a project's globalSetup once, and only when at least
+ *   one file of that project is in the run.
  */
 
-export default {
+// A project does not inherit the options of the root: what both need is here.
+const shared = {
   // Use Node.js environment (not browser)
   testEnvironment: 'node',
 
@@ -19,23 +28,51 @@ export default {
   // Setup file runs after test framework initialized
   setupFilesAfterEnv: ['<rootDir>/src/tests/setup.js'],
 
-  // One-time global baseline before the whole run (separate context, own DB connection)
-  globalSetup: '<rootDir>/src/tests/globalSetup.js',
-
-  // Teardown runs after all tests complete
-  globalTeardown: '<rootDir>/src/tests/teardown.js',
-
-  // Test file patterns to match
-  testMatch: [
-    '**/src/tests/**/*.test.js',
-    '**/src/tests/**/*.spec.js'
-  ],
-
   // Files to exclude from tests
   testPathIgnorePatterns: [
     '/node_modules/',
     '/coverage/',
     '/tmp/'
+  ],
+
+  // Clear mocks between tests
+  clearMocks: true,
+  resetMocks: true,
+  restoreMocks: true,
+
+  // Transform configuration for ES modules
+  transform: {},
+
+  // Module file extensions
+  moduleFileExtensions: ['js', 'json'],
+};
+
+export default {
+  projects: [
+    {
+      ...shared,
+      displayName: 'unit',
+      testMatch: [
+        '**/src/tests/unit/**/*.test.js',
+        '**/src/tests/unit/**/*.spec.js'
+      ],
+      setupFilesAfterEnv: [...shared.setupFilesAfterEnv, '<rootDir>/src/tests/no-database.js'],
+    },
+    {
+      ...shared,
+      displayName: 'database',
+      testMatch: [
+        '**/src/tests/**/*.test.js',
+        '**/src/tests/**/*.spec.js'
+      ],
+      testPathIgnorePatterns: [...shared.testPathIgnorePatterns, '/src/tests/unit/'],
+
+      // One-time global baseline before the whole run (separate context, own DB connection)
+      globalSetup: '<rootDir>/src/tests/globalSetup.js',
+
+      // Teardown runs after all tests complete
+      globalTeardown: '<rootDir>/src/tests/teardown.js',
+    },
   ],
 
   // Coverage configuration
@@ -92,17 +129,6 @@ export default {
 
   // Verbose output for debugging
   verbose: true,
-
-  // Clear mocks between tests
-  clearMocks: true,
-  resetMocks: true,
-  restoreMocks: true,
-
-  // Transform configuration for ES modules
-  transform: {},
-
-  // Module file extensions
-  moduleFileExtensions: ['js', 'json'],
 
   // Force exit after tests complete (prevents hanging)
   forceExit: true,

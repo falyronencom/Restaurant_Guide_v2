@@ -18,7 +18,24 @@ import {
   TICK_INTERVAL_MS,
   resolveAvatarDeletionPolicy,
 } from '../../config/avatarDeletion.js';
-import * as avatarDeletionLoop from '../../services/avatarDeletionLoop.js';
+
+// Первый проход петли — без базы: задач нет ни у папок, ни у файлов.
+jest.unstable_mockModule('../../models/avatarDeletionModel.js', () => ({
+  claimNextDue: async () => null,
+  countOpen: async () => ({ pending: 0, failed: 0 }),
+  markDone: jest.fn(),
+  recordFailure: jest.fn(),
+}));
+jest.unstable_mockModule('../../models/avatarFileDeletionModel.js', () => ({
+  AVATAR_FILE_REASONS: {},
+  claimNextDueFile: async () => null,
+  countOpenFiles: async () => ({ pending: 0, failed: 0 }),
+  currentAvatarUrl: jest.fn(),
+  markFileDone: jest.fn(),
+  recordFileFailure: jest.fn(),
+}));
+
+const avatarDeletionLoop = await import('../../services/avatarDeletionLoop.js');
 
 describe('включена или нет', () => {
   test.each([
@@ -88,8 +105,6 @@ describe('запуск и остановка', () => {
   });
 
   test('включённая: таймер раз в минуту и первый проход сразу, stop всё снимает', async () => {
-    // Первый проход идёт в настоящую базу. Новая задача — через 10 минут, поэтому
-    // до облака он не дойдёт, даже если в базе что-то осталось от другого файла.
     const interval = jest.spyOn(global, 'setInterval');
 
     const policy = avatarDeletionLoop.start({ env: { NODE_ENV: 'production' } });

@@ -1,6 +1,8 @@
 /* eslint-disable no-console */
 /**
- * Jest globalSetup — runs ONCE before the entire suite.
+ * Jest globalSetup — runs ONCE before the entire suite, if at least one file of
+ * the `database` project is in the run (jest.config.js): a run of unit files
+ * alone does not reach the database.
  *
  * Why a dedicated file with its own connection: globalSetup executes in a
  * separate Node context where setupFiles (setup-env.js) has NOT run, so the

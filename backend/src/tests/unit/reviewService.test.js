@@ -54,6 +54,12 @@ jest.unstable_mockModule('../../services/reviewAuthorMarks.js', () => ({
   reviewedFromAnotherAccount: jest.fn(async () => false),
 }));
 
+// The feed entry of a review is the notifier's business: it goes to the database.
+jest.unstable_mockModule('../../services/notificationService.js', () => ({
+  notifyNewReview: async () => {},
+  notifyPartnerResponse: async () => {},
+}));
+
 // Import after mocking
 const ReviewModel = await import('../../models/reviewModel.js');
 const { incrementWithExpiry, decrement, getCounter } = await import('../../config/redis.js');
