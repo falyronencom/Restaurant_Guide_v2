@@ -111,6 +111,20 @@ describe('the deadline', () => {
     expect(given).toBeLessThanOrEqual(16); // the one under way at the deadline is the last
   });
 
+  it('pieces with not a byte in them do not put it off, though they leave the timer no turn', async () => {
+    let given = 0;
+    const empty: Source = {
+      pull(controller) {
+        given += 1;
+        if (given === 40_000) controller.close(); // they would go on for ever
+        else controller.enqueue(new Uint8Array(0));
+      },
+    };
+    jest.spyOn(performance, 'now').mockImplementation(() => given); // a millisecond each
+    await expectLate(await readBodyText(requestOf(empty), BOUND));
+    expect(given).toBeLessThanOrEqual(15_001);
+  });
+
   it('a slow body that makes it is read whole, a letter cut between two pieces too', async () => {
     const whole = utf8('{"name":"Анна"}');
     const pieces = [whole.slice(0, 10), whole.slice(10)]; // «А» is bytes 9 and 10

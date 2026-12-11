@@ -8,18 +8,19 @@ import { COOKIE_ACCESS, COOKIE_REFRESH } from '@/lib/auth/session';
  * route's bound, all of it is here within BODY_DEADLINE_MS. The partner's
  * card and menu line (Phase 4.5 of part 1 of «Кабинет партнёра на сайте»,
  * P2 3; part Б, finding 4), the visitor's account (part Б's findings 1 and 3,
- * 10.12.2026). Until then a body was read whole before anything told the
+ * 10.12.2026); of the address assist and the error reports (api/geocode,
+ * api/client-error, 11.12.2026) — the reading alone, guests are answered
+ * there too. Until then a body was read whole before anything told the
  * handler that a session was there at all — outside a browser Origin is
  * whatever the caller writes, and the one instance of the site could be made
  * to buffer bodies without bound, each for as long as Node waits for a
  * request.
  *
  * Of the refusals only the late one closes the connection: its sender is slow
- * for certain, and would hold it for minutes yet (Node goes on taking the rest
- * of a body off the wire — 314 s at a byte a second, measured on `next start`
- * 10.12.2026). The others leave it open: the form of a partner whose session
- * ran out may still be on its way, and a connection closed under it may take
- * the answer along.
+ * for certain, and would hold it until the site lets go of it
+ * (lib/request-time-limit.ts). The others leave it open: the form of a
+ * partner whose session ran out may still be on its way, and a connection
+ * closed under it may take the answer along.
  */
 
 /**
@@ -81,20 +82,22 @@ export function refuseWithoutSession(request: Request): Response | null {
 
 /**
  * The pieces of a body put together, or the 413 once they pass `maxBytes`;
- * once it `isOver`, no more of them are taken. One buffer takes them as they
- * come, with room for as much again: kept as pieces, a body sent in single
- * bytes took 130 to 190 times its size (measured on `next start`, 11.12.2026).
+ * once it `isOver`, no more of them are taken — null. One buffer takes them
+ * as they come, with room for as much again: kept as pieces, a body sent in
+ * single bytes took 130 to 190 times its size (measured on `next start`,
+ * 11.12.2026).
  */
 async function gather(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   maxBytes: number,
   isOver: () => boolean,
-): Promise<string | Response> {
+): Promise<string | Response | null> {
   let body = new Uint8Array(0);
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
-    if (done || isOver()) break;
+    if (done) break;
+    if (isOver()) return null;
     const end = size + value.byteLength;
     if (end > maxBytes) return refuse('PAYLOAD_TOO_LARGE', 413);
     if (end > body.byteLength) {
@@ -128,12 +131,16 @@ export async function readBodyText(request: Request, maxBytes: number): Promise<
   // when the connection is gone; and an error thrown in a timer is caught by
   // no one, with one process serving the whole site.
   let over = false;
+  const deadline = performance.now() + BODY_DEADLINE_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => {
     timer = setTimeout(resolve, BODY_DEADLINE_MS, null);
   });
   try {
-    const read = await Promise.race([gather(stream.getReader(), maxBytes, () => over), late]);
+    // By the clock as well: pieces that are there at once, with not a byte in
+    // them, would go on for ever and leave the timer no turn.
+    const isOver = () => over || performance.now() >= deadline;
+    const read = await Promise.race([gather(stream.getReader(), maxBytes, isOver), late]);
     return read ?? refuse('NETWORK', 400, { Connection: 'close' });
   } finally {
     over = true;

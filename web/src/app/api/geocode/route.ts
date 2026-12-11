@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server';
 import { serverFetch } from '@/lib/api/client';
 import { visitorAddressFrom } from '@/lib/api/visitor';
 import { getAccessToken, refreshSession } from '@/lib/auth/session';
+import { readBodyText } from '@/lib/partner/request-body';
 import { assertSameOrigin } from '@/lib/partner/same-origin';
 
 /*
@@ -184,15 +185,18 @@ async function lookUp(q: string, key: string): Promise<GeocodeHit | null | undef
  * The query from the body, or null when the body is not read: without a
  * Content-Length (a browser's fetch with a string body always sends one —
  * as api/client-error reads it) or longer than MAX_BODY_BYTES, so the body is
- * never buffered past the bound.
+ * never buffered past the bound. Or the refusal of a body that is not all here
+ * in time (lib/partner/request-body.ts).
  */
-async function readQuery(request: Request): Promise<string | null> {
+async function readQuery(request: Request): Promise<string | Response | null> {
   const length = request.headers.get('content-length');
   if (length === null || !/^\d+$/.test(length) || Number(length) > MAX_BODY_BYTES) {
     return null;
   }
   try {
-    const body = (await request.json()) as { q?: unknown };
+    const text = await readBodyText(request, MAX_BODY_BYTES);
+    if (typeof text !== 'string') return text;
+    const body = JSON.parse(text) as { q?: unknown };
     return typeof body?.q === 'string' ? body.q.trim() : '';
   } catch {
     return '';
@@ -220,7 +224,10 @@ export async function POST(request: Request): Promise<Response> {
   const blocked = assertSameOrigin(request);
   if (blocked) return blocked;
 
+  // Before the session: that there is too much of a query, or too little to
+  // look up, a guest is told as well.
   const q = await readQuery(request);
+  if (q instanceof Response) return q;
   if (q === null || q.length > MAX_QUERY_LEN) return refuse('TOO_LONG');
   if (q.length < MIN_QUERY_LEN) return NextResponse.json({ result: null });
 
