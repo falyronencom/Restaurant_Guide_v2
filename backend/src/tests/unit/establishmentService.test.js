@@ -192,10 +192,10 @@ describe('establishmentService', () => {
       expect(EstablishmentModel.createEstablishment).not.toHaveBeenCalled();
     });
 
-    test('rejects 31 menu photos with MEDIA_LIMIT_EXCEEDED before any DB write', async () => {
+    test('rejects 21 menu photos with MEDIA_LIMIT_EXCEEDED before any DB write', async () => {
       const data = {
         ...validEstablishmentData,
-        menu_photos: Array.from({ length: 31 }, (_, i) => `https://cdn.test/menu-${i}.jpg`),
+        menu_photos: Array.from({ length: 21 }, (_, i) => `https://cdn.test/menu-${i}.jpg`),
       };
 
       await expect(createEstablishment(partnerId, data)).rejects.toMatchObject({
@@ -650,6 +650,11 @@ describe('establishmentService', () => {
   describe('updateEstablishment', () => {
     const establishmentId = 'establishment-123';
 
+    beforeEach(() => {
+      // The answer to a save carries the card's photos.
+      MediaModel.getEstablishmentMedia.mockResolvedValue([]);
+    });
+
     test('should update establishment when partner owns it', async () => {
       const updates = {
         description: 'Updated description',
@@ -667,7 +672,12 @@ describe('establishmentService', () => {
 
       const result = await updateEstablishment(establishmentId, partnerId, updates);
 
-      expect(result).toEqual(updatedEstablishment);
+      expect(result).toEqual({
+        ...updatedEstablishment,
+        interior_photos: [],
+        menu_photos: [],
+        primary_photo: null,
+      });
       expect(EstablishmentModel.checkOwnership).toHaveBeenCalledWith(
         establishmentId,
         partnerId

@@ -342,16 +342,24 @@ describe('Establishments System - Create Establishment', () => {
       expect(rows.rows).toHaveLength(0);
     });
 
-    test('create rejects 31 menu photos with MEDIA_LIMIT_EXCEEDED', async () => {
-      const data = { ...testEstablishments[0], menu_photos: photoUrls(31, 'menu') };
-
-      const response = await request(app)
+    test('create rejects 21 menu photos with MEDIA_LIMIT_EXCEEDED, accepts 20 and two PDFs', async () => {
+      const create = (media) => request(app)
         .post('/api/v1/partner/establishments')
         .set('Authorization', `Bearer ${partnerToken}`)
-        .send(data)
-        .expect(403);
+        .send({ ...testEstablishments[0], ...media });
 
-      expect(response.body.error.code).toBe('MEDIA_LIMIT_EXCEEDED');
+      const over = await create({ menu_photos: photoUrls(21, 'menu') }).expect(403);
+      expect(over.body.error.code).toBe('MEDIA_LIMIT_EXCEEDED');
+      expect(over.body.message).toBe('Можно добавить не больше 20 фото меню.');
+
+      const pdf = (name) => ({ url: `https://res.cloudinary.com/test/image/upload/v1759600000/establishments/temp/${partnerId}/menu_pdf/${name}.pdf` });
+      const full = await create({ menu_photos: photoUrls(20, 'menu'), menu_pdfs: [pdf('a'), pdf('b')] }).expect(201);
+      const menu = await query(
+        "SELECT file_type FROM establishment_media WHERE establishment_id = $1 AND type = 'menu'",
+        [full.body.data.establishment.id],
+      );
+      expect(menu.rows.filter((m) => m.file_type === 'image')).toHaveLength(20);
+      expect(menu.rows.filter((m) => m.file_type === 'pdf')).toHaveLength(2);
     });
 
     test('create with menu photos enqueues OCR jobs for them only (vision_image parity)', async () => {
@@ -379,7 +387,9 @@ describe('Establishments System - Create Establishment', () => {
         .toEqual(menuMedia.rows.map((r) => r.id).sort());
     });
 
-    test('PUT media-sync rejects 31 photos per bucket, accepts 30', async () => {
+    // The menu's limit on a save, 20 photos and no PDFs among them, is held by
+    // save-keeps-unseen-files.test.js.
+    test('PUT media-sync rejects 31 interior photos and 21 menu photos, accepts 30 interior', async () => {
       const created = await request(app)
         .post('/api/v1/partner/establishments')
         .set('Authorization', `Bearer ${partnerToken}`)
@@ -397,7 +407,7 @@ describe('Establishments System - Create Establishment', () => {
       const overMenu = await request(app)
         .put(`/api/v1/partner/establishments/${estId}`)
         .set('Authorization', `Bearer ${partnerToken}`)
-        .send({ menu_photos: photoUrls(31, 'menu') })
+        .send({ menu_photos: photoUrls(21, 'menu') })
         .expect(403);
       expect(overMenu.body.error.code).toBe('MEDIA_LIMIT_EXCEEDED');
 

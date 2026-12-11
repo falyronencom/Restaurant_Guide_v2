@@ -531,7 +531,8 @@ describe('распознавание меню', () => {
     const CEILING_MS = 2000;
     /** Запас на всё, что карточка делает сверх очереди. */
     const LEEWAY_MS = 2000;
-    const FILES = 30;
+    /** Полный предел фото меню (MEDIA_LIMITS). */
+    const FILES = 20;
 
     /** isReady истинно, а ответа нет: каждая операция доходит до срока в 500 мс. */
     const hangRedis = () => jest.spyOn(redisClient, 'multi').mockImplementation(() => {
@@ -583,7 +584,7 @@ describe('распознавание меню', () => {
       }
     };
 
-    test('создание: карточка на 30 файлов отвечает в срок, остальные встают в очередь после ответа, по порядку', async () => {
+    test('создание: карточка на 20 файлов отвечает в срок, остальные встают в очередь после ответа, по порядку', async () => {
       const warn = jest.spyOn(logger, 'warn').mockImplementation(() => logger);
       const hung = hangRedis();
 

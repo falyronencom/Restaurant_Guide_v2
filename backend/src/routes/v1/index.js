@@ -244,9 +244,9 @@ router.use('/favorites', favoriteRoutes);
  * 3. Partner submits for moderation (status changes to 'pending')
  * 4. Admin reviews and approves (status changes to 'active')
  * 
- * Major changes to active establishments automatically reset status to 'pending'
- * to require re-moderation, ensuring data quality and preventing abuse.
- * 
+ * An edit never changes the status: an active card stays active, and the edit
+ * reaches the guests at once, without moderation.
+ *
  * Implementation note: Establishments were implemented by a specialized Leaf session
  * focused on partner management features. The implementation includes comprehensive
  * validation (Belarus-specific cities, coordinates, categories), ownership verification,

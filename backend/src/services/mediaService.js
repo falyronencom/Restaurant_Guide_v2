@@ -34,8 +34,11 @@ import logger from '../utils/logger.js';
  * together against the interior limit. Enforced at the service layer before
  * Cloudinary upload, and at establishment create/update media materialization
  * paths.
+ *
+ * The menu's limit was 30 until V5 (December 2026; the Coordinator, 22.11.2026:
+ * 20 everywhere, as the app's form has it).
  */
-export const MEDIA_LIMITS = { interior: 30, menu: 30 };
+export const MEDIA_LIMITS = { interior: 30, menu: 20 };
 
 /**
  * Media type values a client may send. 'exterior' and 'dishes' are stored as a
@@ -261,9 +264,11 @@ export const uploadMedia = async (partnerId, establishmentId, file, metadata) =>
       : VENUE_PHOTO_TYPES.reduce((n, t) => n + (mediaCounts[t] || 0), 0);
     const limit = MEDIA_LIMITS[limitType];
 
-    if (currentCount > limit) {
+    if (limitType === 'interior' && currentCount > limit) {
       // Over the limit — a card that had the facade and the dishes apart
-      // before migration 042: nothing is deleted, the text says how many there are.
+      // before migration 042: nothing is deleted, the text says how many there
+      // are. It speaks of the venue's photos; a menu over the limit (filled
+      // while it was 30) gets the limit's own text below.
       throw new AppError(ESTABLISHMENT_REFUSALS.photoOverLimit(currentCount, limit), 403, 'MEDIA_LIMIT_EXCEEDED');
     }
     if (currentCount >= limit) {

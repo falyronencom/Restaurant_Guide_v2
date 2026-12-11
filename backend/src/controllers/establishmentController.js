@@ -159,13 +159,13 @@ export const getEstablishmentDetails = asyncHandler(async (req, res) => {
  * PUT /api/v1/partner/establishments/:id
  * 
  * Allows partners to modify their establishment details. The service layer
- * enforces business rules about which fields can be updated and handles
- * status transitions (e.g., major changes require re-moderation).
- * 
+ * enforces business rules about which fields can be updated. An edit never
+ * changes the card's status and needs no moderation (the note at the route,
+ * establishmentRoutes.js).
+ *
  * Partners cannot update:
- * - status (admin-only, except automatic reset to 'pending' on major changes)
+ * - status (moderation, submit, pause and resume change it)
  * - partner_id (immutable)
- * - city, latitude, longitude (requires new submission)
  * - Metric fields (maintained by system)
  * - Subscription fields (handled by subscription system)
  */

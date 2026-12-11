@@ -50,9 +50,9 @@ import {
 /**
  * How long a save of a card waits for its menu files to enter the recognition
  * queue, however many there are. Normally the wait is short: about 6 ms a file
- * here, so 0.2 s for the 30 a card may hold, and well under 2 s with the network
+ * here, so 0.15 s for the 22 a card may hold, and well under 2 s with the network
  * of production between the steps. A half-open Redis costs 500 ms an operation
- * and 2-4 operations a file, 30-60 s for 30 files: the partner must not sit through
+ * and 2-4 operations a file, 20-45 s for 22 files: the partner must not sit through
  * that. Past the ceiling the files go on in the background, in the same order and
  * with the same failure lines; one lost to a restart is picked up by the approval
  * of the card, the partner's restart button, the moderator's signal or the script.
@@ -196,6 +196,91 @@ const oneLinkPerFile = (links, keyOf) => {
     seen.add(key);
     return true;
   });
+};
+
+/**
+ * The photo lists of a save, one a bucket. `seenField` names the files the form
+ * knows to be on the server — they came with its last read of the card or left
+ * with its last accepted save (V5 of the partner's cabinet thread, December
+ * 2026: the contract with the site and the app).
+ */
+const PHOTO_LISTS = Object.freeze([
+  { type: 'interior', field: 'interior_photos', seenField: 'interior_photos_seen' },
+  { type: 'menu', field: 'menu_photos', seenField: 'menu_photos_seen' },
+]);
+
+/**
+ * What a save changes in one bucket of a card, worked out before the first
+ * write: the rows that go (toDelete) and the links that come (toInsert).
+ *
+ * The list alone does not tell «the partner removed this file» from «the form
+ * has never seen it». Until V5 (December 2026) it decided alone: a form opened
+ * earlier — the phone, while the site added a menu — deleted the new files,
+ * with their recognised dishes, and put back the ones removed elsewhere, to be
+ * recognised and paid for again. `seen` names the files the form knows to be
+ * on the server: a file of the card goes only when the form has seen it and
+ * left it out, and a listed file the card does not hold comes only when the
+ * form has not seen it. [] — it has seen none: nothing goes. No field — the
+ * installed app, a tab opened before the deploy — the list alone, as before.
+ *
+ * A menu link is matched by the cloud file it names (menuFileKey): a file
+ * the card already has keeps its row — with its job and its dishes — and a
+ * file named twice is added once. Two rows of one file from before (only a
+ * forged request or two saves at once made them) stay while the list
+ * names the file and go together. Interior photos match by the link as
+ * sent: the cover is chosen by its link (setPrimaryPhoto in
+ * updateEstablishment).
+ *
+ * @param {'interior'|'menu'} type - The bucket
+ * @param {Object[]} existingMedia - The card's establishment_media rows
+ * @param {string[]} sent - The bucket's list
+ * @param {string[]} [seen] - The files of the bucket the form has seen
+ * @returns {{type: string, existingOfType: Object[], toDelete: Object[], toInsert: string[]}}
+ */
+const planPhotoList = (type, existingMedia, sent, seen) => {
+  const keyOf = type === 'menu' ? menuFileKey : (url) => url;
+  const newUrls = type === 'menu' ? oneLinkPerFile(sent, keyOf) : sent;
+  // The venue's bucket holds the facade and dish rows of before 042 too.
+  const existingOfType = existingMedia.filter(m => (type === 'interior' ? isVenuePhoto(m.type) : m.type === type));
+  const existingKeys = new Set(existingOfType.map(m => keyOf(m.url)));
+  const newKeys = new Set(newUrls.map(keyOf));
+  const seenKeys = seen === undefined ? null : new Set(seen.map(keyOf));
+
+  // Without the field a facade or dish row of before migration 042 goes only
+  // by its own DELETE: a form opened before that deploy never had it in its
+  // list, and its save must not take it (Phase 3.5 review of PR 2). After 042
+  // every venue row is `interior`.
+  const mayGo = (media) => (seenKeys
+    ? seenKeys.has(keyOf(media.url))
+    : !LEGACY_VENUE_TYPES.includes(media.type));
+
+  return {
+    type,
+    existingOfType,
+    toDelete: existingOfType.filter(m => !newKeys.has(keyOf(m.url)) && mayGo(m)),
+    toInsert: newUrls.filter(url => !existingKeys.has(keyOf(url)) && !seenKeys?.has(keyOf(url))),
+  };
+};
+
+/**
+ * Refuse a save that would leave a bucket with too many photos, before any
+ * write. What counts is what the card will hold: a file the form has never
+ * seen is among it, a listed one that was removed elsewhere is not, and menu
+ * PDFs have a limit of their own. A card over the limit already — the facade
+ * and the dishes became its photos (migration 042), the menu's limit went from
+ * 30 to 20 (V5) — saves what it has: refused is only a save after which the
+ * card would hold more photos than it does now.
+ *
+ * @param {Object} plan - What planPhotoList worked out
+ */
+const assertWithinPhotoLimit = ({ type, existingOfType, toDelete, toInsert }) => {
+  const limit = MEDIA_LIMITS[type];
+  const photosNow = existingOfType.filter(m => m.file_type !== 'pdf');
+  const keptPhotos = photosNow.filter(m => !toDelete.includes(m)).length;
+  const addedPhotos = toInsert.filter(url => !isPdfLink(url)).length;
+  if (keptPhotos + addedPhotos > Math.max(limit, photosNow.length)) {
+    throw new AppError(ESTABLISHMENT_REFUSALS.photoLimit(type, limit), 403, 'MEDIA_LIMIT_EXCEEDED');
+  }
 };
 
 /**
@@ -900,8 +985,36 @@ export const getPartnerEstablishments = async (partnerId, filters = {}) => {
 };
 
 /**
+ * The photo fields of a card as its partner gets them: the links of the two
+ * buckets — menu PDFs among the menu files — and the cover.
+ *
+ * The read and the answer to a save give the same ones (V5). The app puts the
+ * answer to a save of the hours in place of the opened card; until then it
+ * carried no photos, «Медиа» opened empty, and the photos the partner added
+ * anew replaced the stored ones.
+ *
+ * @param {Object[]} media - The card's establishment_media rows, in order
+ * @returns {{primary_photo: Object|null, interior_photos: string[], menu_photos: string[]}}
+ */
+const partnerMediaFields = (media) => {
+  // Priority: is_primary flag → first venue photo → first any photo. The
+  // venue's photos are the room, the facade and the dishes together
+  // (constants/mediaKinds.js): the partner sees and may delete all of them.
+  const primaryMedia = media.find(m => m.is_primary)
+    || media.find(m => isVenuePhoto(m.type))
+    || media[0]
+    || null;
+
+  return {
+    primary_photo: primaryMedia ? { url: primaryMedia.url, thumbnail_url: primaryMedia.thumbnail_url } : null,
+    interior_photos: media.filter(m => isVenuePhoto(m.type)).map(m => m.url),
+    menu_photos: media.filter(m => m.type === 'menu').map(m => m.url),
+  };
+};
+
+/**
  * Get a single establishment by ID
- * 
+ *
  * Verifies ownership before returning data. This ensures partners can only
  * view detailed information about their own establishments.
  * 
@@ -932,17 +1045,6 @@ export const getEstablishmentById = async (establishmentId, partnerId) => {
       ReviewModel.getRatingDistribution(establishmentId),
     ]);
 
-    // Map media to frontend-expected format
-    // Priority: is_primary flag → first venue photo → first any photo. The
-    // venue's photos are the room, the facade and the dishes together
-    // (constants/mediaKinds.js): the partner sees and may delete all of them.
-    const primaryMedia = media.find(m => m.is_primary)
-      || media.find(m => isVenuePhoto(m.type))
-      || media[0]
-      || null;
-    const interiorPhotos = media.filter(m => isVenuePhoto(m.type)).map(m => m.url);
-    const menuPhotos = media.filter(m => m.type === 'menu').map(m => m.url);
-
     // Normalize moderation_notes: TEXT column stores JSON string, parse to object
     const moderationNotes = typeof establishment.moderation_notes === 'string'
       ? (() => { try { return JSON.parse(establishment.moderation_notes); } catch { return null; } })()
@@ -955,9 +1057,7 @@ export const getEstablishmentById = async (establishmentId, partnerId) => {
       longitude: establishment.longitude ? parseFloat(establishment.longitude) : establishment.longitude,
       average_rating: establishment.average_rating ? parseFloat(establishment.average_rating) : establishment.average_rating,
       moderation_notes: moderationNotes,
-      primary_photo: primaryMedia ? { url: primaryMedia.url, thumbnail_url: primaryMedia.thumbnail_url } : null,
-      interior_photos: interiorPhotos,
-      menu_photos: menuPhotos,
+      ...partnerMediaFields(media),
       // Rating distribution for statistics screen
       rating_distribution: ratingDistribution,
       // Legal fields mapped back to frontend naming
@@ -986,13 +1086,19 @@ export const getEstablishmentById = async (establishmentId, partnerId) => {
  * 
  * Business rules for updates:
  * - Partner must own the establishment
- * - Cannot update if status is 'suspended' (admin-only change)
- * - Edits to an already-approved establishment do NOT require re-moderation
- * 
+ * - An edit never changes the card's status: an active card stays active, and
+ *   the edit reaches the guests at once, without moderation
+ * - A card its partner paused is not edited (403 ESTABLISHMENT_SUSPENDED), and
+ *   one parked by an account takeover neither (403 OWNERSHIP_DISPUTE); a card a
+ *   moderator suspended is edited and stays suspended
+ * - Of the photos and menu files a save deletes only what its form has seen and
+ *   left out; a form that does not say what it has seen — whatever it left
+ *   out (planPhotoList)
+ *
  * @param {string} establishmentId - UUID of the establishment
  * @param {string} partnerId - UUID of the authenticated partner
  * @param {Object} updates - Fields to update
- * @returns {Promise<Object>} Updated establishment object
+ * @returns {Promise<Object>} Updated establishment object with its photo lists and cover
  * @throws {AppError} If validation fails or unauthorized
  */
 export const updateEstablishment = async (establishmentId, partnerId, updates) => {
@@ -1226,58 +1332,18 @@ export const updateEstablishment = async (establishmentId, partnerId, updates) =
     // Sync media if interior_photos or menu_photos are provided
     const hasMediaUpdates = updates.interior_photos !== undefined || updates.menu_photos !== undefined;
     if (hasMediaUpdates) {
-      // Enforce photo bucket limits on the sync path — it replaces the bucket
-      // state wholesale (final count = incoming array length) and otherwise
-      // bypasses the per-upload check in mediaService.
-      // A card over the venue's limit since the facade and the dishes became
-      // its photos (migration 042) saves what it has: the limit refuses only a
-      // save that would hold more photos than the card has now.
       const existingMedia = await MediaModel.getEstablishmentMedia(establishmentId);
-      const ofBucket = (bucket) => existingMedia
-        .filter(m => (bucket === 'interior' ? isVenuePhoto(m.type) : m.type === bucket) && m.file_type !== 'pdf');
-      for (const [field, bucket] of [['interior_photos', 'interior'], ['menu_photos', 'menu']]) {
-        const incoming = updates[field];
-        const allowed = bucket === 'interior'
-          ? Math.max(MEDIA_LIMITS.interior, ofBucket('interior').length)
-          : MEDIA_LIMITS[bucket];
-        if (Array.isArray(incoming) && incoming.length > allowed) {
-          throw new AppError(
-            ESTABLISHMENT_REFUSALS.photoLimit(bucket, MEDIA_LIMITS[bucket]),
-            403,
-            'MEDIA_LIMIT_EXCEEDED',
-          );
-        }
-      }
-
-      const primaryPhotoUrl = updates.primary_photo || null;
 
       // What the save changes in each bucket, worked out before the first write.
-      // A menu link is matched by the cloud file it names (menuFileKey): a file
-      // the card already has keeps its row — with its job and its dishes — and a
-      // file named twice is added once. Two rows of one file from before (only a
-      // forged request or two saves at once made them) stay while the list
-      // names the file and go together. Interior photos match by the link as
-      // sent: the cover is chosen by its link (setPrimaryPhoto below).
-      const plans = [];
-      for (const [field, type] of [['interior_photos', 'interior'], ['menu_photos', 'menu']]) {
-        if (updates[field] === undefined) continue;
-        const keyOf = type === 'menu' ? menuFileKey : (url) => url;
-        const newUrls = type === 'menu' ? oneLinkPerFile(updates[field] || [], keyOf) : (updates[field] || []);
-        // The venue's bucket holds the facade and dish rows of before 042 too.
-        const existingOfType = existingMedia.filter(m => (type === 'interior' ? isVenuePhoto(m.type) : m.type === type));
-        const existingKeys = new Set(existingOfType.map(m => keyOf(m.url)));
-        const newKeys = new Set(newUrls.map(keyOf));
-        plans.push({
-          type,
-          existingOfType,
-          // A facade or dish row of before migration 042 goes only by its own
-          // DELETE: a form opened before the deploy never had it in its list,
-          // and its save must not take it (Phase 3.5 review of PR 2). After 042
-          // every venue row is `interior` and goes as before.
-          toDelete: existingOfType.filter(m => !newKeys.has(keyOf(m.url)) && !LEGACY_VENUE_TYPES.includes(m.type)),
-          toInsert: newUrls.filter(url => !existingKeys.has(keyOf(url))),
-        });
-      }
+      const plans = PHOTO_LISTS
+        .filter(({ field }) => updates[field] !== undefined)
+        .map(({ type, field, seenField }) => planPhotoList(type, existingMedia, updates[field], updates[seenField]));
+
+      // Enforce photo bucket limits on the sync path — it otherwise bypasses
+      // the per-upload check in mediaService.
+      plans.forEach(assertWithinPhotoLimit);
+
+      const primaryPhotoUrl = updates.primary_photo || null;
 
       // Format and ownership gates on newly added URLs only — existing rows stay
       // untouched (legacy-safe: a card transferred from the service account keeps
@@ -1353,28 +1419,22 @@ export const updateEstablishment = async (establishmentId, partnerId, updates) =
             })));
           }
         }
-
-        // Update primary flag if needed
-        if (primaryPhotoUrl) {
-          const keptOfType = existingOfType.filter(m => !toDelete.includes(m));
-          for (const media of keptOfType) {
-            if ((media.url === primaryPhotoUrl) !== media.is_primary) {
-              await MediaModel.updateMedia(media.id, { is_primary: media.url === primaryPhotoUrl });
-            }
-          }
-        }
       }
 
       await waitForOcrQueue(ocrQueue, establishmentId);
 
       // Sync the primary photo THROUGH setPrimaryPhoto — the only writer that also
       // updates establishments.primary_image_url (the catalog thumbnail). The inline
-      // is_primary flags set on createMedia/updateMedia above touch ONLY the media
+      // is_primary flag set on createMedia above touches ONLY the media
       // row, so calling this unconditionally is what keeps the establishment column
       // from going stale (the empty-catalog-thumbnail bug). Choose the partner's
       // pick, else an existing primary, else the first venue photo — the
       // facade and the dishes among them: a facade cover set by the team's
       // import stays the cover (H8 §3, PR 2 of the thread «Фото людей»).
+      // A pick the card does not hold after the save — a form opened earlier
+      // names a photo removed in another window — leaves the cover as it was.
+      // Until V5 the save first took the mark off every other photo, and the
+      // first one became the cover.
       const updatedMedia = await MediaModel.getEstablishmentMedia(establishmentId);
       const interiorPhotos = updatedMedia.filter(m => isVenuePhoto(m.type));
       if (interiorPhotos.length > 0) {
@@ -1392,15 +1452,17 @@ export const updateEstablishment = async (establishmentId, partnerId, updates) =
         updates.primary_image_url = null;
       }
 
-      // Clean media fields from updates before sending to model (not DB columns)
-      delete updates.interior_photos;
-      delete updates.menu_photos;
-      delete updates.primary_photo;
-
       logger.info('Media synced for establishment', {
         establishmentId,
       });
     }
+
+    // Clean media fields from updates before sending to model (not DB columns)
+    for (const { field, seenField } of PHOTO_LISTS) {
+      delete updates[field];
+      delete updates[seenField];
+    }
+    delete updates.primary_photo;
 
     // Sync legal fields to partner_documents
     if (hasLegalUpdates) {
@@ -1469,7 +1531,11 @@ export const updateEstablishment = async (establishmentId, partnerId, updates) =
       newStatus: updatedEstablishment.status,
     });
 
-    return updatedEstablishment;
+    // With the photos the card holds now — the same fields the partner's read
+    // gives (partnerMediaFields says why).
+    const savedMedia = await MediaModel.getEstablishmentMedia(establishmentId);
+
+    return { ...updatedEstablishment, ...partnerMediaFields(savedMedia) };
   } catch (error) {
     if (error instanceof AppError) {
       throw error;

@@ -113,10 +113,11 @@ export const RECOGNITION_CEILING = 'RECOGNITION_CEILING';
  * out; measured 28.09.2026: ≈ 1 950 tokens in and ≈ 1 700–1 950 out for the
  * two calls of a page), a dense page up to about five; a PDF is read up to
  * its first PDF_PAGE_LIMIT pages (ocr/ocrService.js).
- * - regular: a full card's menu is 30 photos and two PDFs — 32 jobs
- *   (MEDIA_LIMITS); 100 is a full card and two restarts of it, or the menus
- *   of three cards, and the same number as the files the account may upload
- *   a day. What an account costs is held by its pages (below);
+ * - regular: a full card's menu is 20 photos and two PDFs — 22 jobs
+ *   (MEDIA_LIMITS; 30 photos when the number was approved); 100 is a full card
+ *   and three restarts of it, or the menus of four cards, and the same number
+ *   as the files the account may upload a day. What an account costs is held
+ *   by its pages (below);
  * - service: the seed house enters 30–40 cards on a busy day, several menu
  *   files each — a few hundred jobs; 1000 is the number of files it may
  *   upload a day. Its pages are not counted.

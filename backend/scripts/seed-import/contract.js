@@ -125,7 +125,7 @@ export const PDF_MAX_BYTES = 60 * 1024 * 1024; // 60MB (scanned menus)
 export const PDF_MAX_COUNT = 2;
 
 /** Per-bucket media caps (mirror backend MEDIA_LIMITS for the photo buckets). */
-export const MEDIA_LIMITS = { interior: 30, menu: 30 };
+export const MEDIA_LIMITS = { interior: 30, menu: 20 };
 
 /** CAT-E-2.3 publication minimum (self-enforced — the backend submit-gate does
  *  not check media). Description length is bytes-agnostic char count. */

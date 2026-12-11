@@ -78,7 +78,7 @@ const MEGABYTE = 1024 * 1024;
  * gigabyte stored, or 1000 transformations; every upload is one
  * transformation, every size of it shown for the first time one more (the
  * route hands out three sizes of a photo).
- * - regular: a full card is 30 photos of the place, 30 of the menu
+ * - regular: a full card is 30 photos of the place, 20 of the menu
  *   (MEDIA_LIMITS) and two menu PDFs in the app — 100 files is a full card
  *   with room to replace photos, or six ordinary ones (the seed house averaged
  *   16 files a card, 1.8 MB a file); 300 MB holds a full card of large photos
