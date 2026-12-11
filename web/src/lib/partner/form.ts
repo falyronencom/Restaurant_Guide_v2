@@ -198,7 +198,7 @@ function fileUrls(form: WizardFormState): { interior: string[]; menu: string[] }
  * everything else»: the save of a form opened earlier erased a menu file it
  * had never shown, together with the dishes and prices the partner had put
  * right. So beside each list goes `…_seen` — the files this form knows the
- * server to hold: those of `saved`, and a PDF it attached itself. The server
+ * server to hold: those of `saved`, and a PDF it attached since. The server
  * removes a file only when it is seen and off the list, and does not bring
  * back a seen file that was removed elsewhere. A form that knows nothing of
  * the server (no `saved`) sends empty lists, and so removes nothing: without
@@ -227,12 +227,15 @@ export function toUpdatePayload(
   delete create.menu_pdfs;
   const files = fileUrls(form);
   const seen = saved ? fileUrls(saved) : { interior: [], menu: [] };
+  // The PDFs attached since that save was sent. An earlier one is among its
+  // files — or was off its list, and then that save had it deleted.
+  const attached = form.attachedPdfUrls.filter((url) => !saved?.attachedPdfUrls.includes(url));
   const payload: UpdateEstablishmentPayload = {
     ...create,
     interior_photos: files.interior,
     interior_photos_seen: seen.interior,
     menu_photos: files.menu,
-    menu_photos_seen: [...new Set([...seen.menu, ...form.attachedPdfUrls])],
+    menu_photos_seen: [...seen.menu, ...attached],
   };
   if (saved && form.primaryPhotoUrl === saved.primaryPhotoUrl) delete payload.primary_photo;
   // Autosave runs while the partner is still typing: a day just turned on has no

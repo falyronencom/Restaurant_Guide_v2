@@ -354,6 +354,11 @@ describe('А2 — PDF, приложенный при правке, виден с
     removePdf('меню.pdf');
     await autosave();
     expect(lastSave()).toMatchObject({ menu_photos: [MENU_1], menu_photos_seen: [MENU_1, NEW_PDF] });
+
+    // Сервер его удалил — больше он нигде не назван.
+    describeCard('Новое описание');
+    await autosave();
+    expect(lastSave()).toMatchObject({ menu_photos: [MENU_1], menu_photos_seen: [MENU_1] });
   });
 
   it('оставил: он и в списке, и в виденных; страница гостя сбрасывается — сама загрузка её не сбросила', async () => {

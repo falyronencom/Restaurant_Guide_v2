@@ -158,14 +158,17 @@ describe('toUpdatePayload — виденные файлы', () => {
     expect(u.menu_photos_seen).toEqual([]);
   });
 
-  it('PDF, приложенный формой к карточке сразу, виден — и когда в списке его уже нет; дважды не назван', () => {
-    const attached = { ...onServer(), attachedPdfUrls: ['new.pdf'] };
-    expect(toUpdatePayload(attached, onServer()).menu_photos_seen).toEqual([
-      'm1.jpg', 'm2.jpg', 'menu.pdf', 'new.pdf',
-    ]);
-    expect(toUpdatePayload(attached, { ...attached, menuPdfs: [pdf('new.pdf')] }).menu_photos_seen).toEqual([
-      'm1.jpg', 'm2.jpg', 'new.pdf',
-    ]);
+  it('PDF, приложенный формой к карточке сразу, виден — и в списке, и когда его из списка убрали', () => {
+    const attached = { ...onServer(), menuPdfs: [pdf('menu.pdf'), pdf('new.pdf')], attachedPdfUrls: ['new.pdf'] };
+    const all = ['m1.jpg', 'm2.jpg', 'menu.pdf', 'new.pdf'];
+    expect(toUpdatePayload(attached, onServer()).menu_photos_seen).toEqual(all);
+    const removed = { ...attached, menuPdfs: [pdf('menu.pdf')] };
+    expect(toUpdatePayload(removed, onServer()).menu_photos_seen).toEqual(all);
+
+    // Сохранилось с ним — виден как все, второй раз не назван.
+    expect(toUpdatePayload(removed, attached).menu_photos_seen).toEqual(all);
+    // Сохранилось без него — сервер его удалил, знать о нём больше нечего.
+    expect(toUpdatePayload(removed, removed).menu_photos_seen).toEqual(['m1.jpg', 'm2.jpg', 'menu.pdf']);
   });
 
   it('создание карточки виденных не называет: на сервере её ещё нет', () => {

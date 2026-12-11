@@ -36,7 +36,7 @@ type MediaSectionProps = SectionProps & {
  * photos. All uploads in one picker batch are awaited, THEN the form is patched
  * once. The lists are changed as they are at that moment, never rebuilt from
  * the `form` a handler began with: what the partner removed, or the cover they
- * chose, while a file was loading stays so (V5, А6).
+ * chose, while a file was loading stays so (V5).
  */
 export function MediaSection({
   form,
