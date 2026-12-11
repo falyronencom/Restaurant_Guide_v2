@@ -23,7 +23,7 @@ const LIMIT = 200;
 /** Long past the limit. */
 const LONG = 3 * LIMIT;
 /** How long a connection that must be closed is waited for; nothing else closes one here. */
-const PATIENCE = 8_000;
+const PATIENCE = 3_000;
 jest.setTimeout(20_000);
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
