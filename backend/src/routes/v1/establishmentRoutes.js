@@ -152,22 +152,29 @@ router.get(
  * PUT /api/v1/partner/establishments/:id
  * 
  * Allows partners to modify their establishment details. The service layer
- * enforces business rules about which fields can be updated and handles
- * status transitions.
- * 
+ * enforces business rules about which fields can be updated.
+ *
  * Path parameters:
  * - id: UUID of the establishment
- * 
- * Request body: Fields to update (all optional)
- * 
+ *
+ * Request body: Fields to update (all optional). interior_photos and
+ * menu_photos are the whole lists of the card's photos and menu files;
+ * interior_photos_seen and menu_photos_seen — the files the form knows to be
+ * on the server: a save deletes only a file it has seen and left out
+ * (establishmentService planPhotoList).
+ *
  * Flow: Authentication → Authorization → Validation → Controller → Service → Ownership Check
- * 
- * Returns: Updated establishment object
- * 
+ *
+ * Returns: Updated establishment object, with its photo lists and cover
+ *
  * Protected: Yes (partner role required, ownership verified)
- * 
- * Note: Major changes (name, categories, cuisines) will automatically reset
- * status from 'active' to 'pending' to require re-moderation.
+ *
+ * Note: an edit never changes the card's status (establishmentService
+ * updateEstablishment): an active card stays active and the edit reaches the
+ * guests at once, without moderation — a card goes to moderation only through
+ * POST /:id/submit. A card the partner paused is refused (403
+ * ESTABLISHMENT_SUSPENDED), and one parked by an account takeover too
+ * (403 OWNERSHIP_DISPUTE); a status sent in the body is ignored.
  */
 router.put(
   '/:id',
