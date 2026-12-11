@@ -298,6 +298,10 @@ const main = async () => {
       + `${counts.review_texts_erased} hidden or deleted review text(s) erased, `
       + `${counts.bookings_cancelled} booking(s) ahead cancelled (${result.notices} establishment notice(s), no push), `
       + `${counts.favorites_removed} favourite(s) removed, ${counts.drafts_deleted} unfinished card(s) deleted; every session ended.`);
+    if (counts.reviews_kept > 0 && result.outcome.reviewMarks === null) {
+      console.log('   No mark of the author was left beside the reviews (REVIEW_AUTHOR_SECRET is not set here, or the line above '
+        + 'says why): the person can review the same places again from a new account.');
+    }
     console.log(`   The pictures in ${ownedFolders.avatars(target.id)} are queued: the server removes them from the cloud.`);
     console.log(`   A server process may let an old access token through for up to ${ACCOUNT_STATUS_TTL_MS / 1000} seconds.`);
     if (counts.reviews_kept > 0) {

@@ -48,6 +48,12 @@ jest.unstable_mockModule('../../utils/logger.js', () => ({
   },
 }));
 
+// Another account of the same person: the database's business
+// (integration/review-after-deletion.test.js); here — none.
+jest.unstable_mockModule('../../services/reviewAuthorMarks.js', () => ({
+  reviewedFromAnotherAccount: jest.fn(async () => false),
+}));
+
 // Import after mocking
 const ReviewModel = await import('../../models/reviewModel.js');
 const { incrementWithExpiry, decrement, getCounter } = await import('../../config/redis.js');

@@ -49,12 +49,16 @@ const carrierSet = (list) => new Set(list.flatMap((c) => c.columns.map((col) => 
 export const PRIMARY_COLUMNS = carrierSet(PRIMARY_CARRIERS);
 export const SECONDARY_COLUMNS = carrierSet(SECONDARY_CARRIERS);
 
-/** Таблицы, у которых дамп несёт схему, но не данные (секреты открытым текстом, #8). */
+/**
+ * Таблицы, у которых дамп несёт схему, но не данные: секреты открытым текстом (#8)
+ * и отпечатки авторов удалённых учёток (044) — им незачем жить в копиях.
+ */
 export const EXCLUDED_DATA_TABLES = Object.freeze([
   'refresh_tokens',
   'password_reset_tokens',
   'email_verification_codes',
   'device_tokens',
+  'review_author_marks',
 ]);
 
 /**

@@ -271,8 +271,9 @@ export const errorHandler = (err, req, res, _next) => {
     timestamp: new Date().toISOString(),
   };
 
-  // Include validation details if available and appropriate
-  if (details && (statusCode === 400 || statusCode === 422) && err.isOperational) {
+  // Include validation details if available and appropriate; a conflict's say
+  // which conflict it is (409 DUPLICATE_REVIEW, services/reviewService.js)
+  if (details && [400, 409, 422].includes(statusCode) && err.isOperational) {
     sanitizedResponse.error.details = details;
   }
 

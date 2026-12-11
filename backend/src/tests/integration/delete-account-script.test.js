@@ -190,6 +190,27 @@ describe('scripts/delete-account.js — удаление по заявке', () 
     expect(review.rows).toEqual([{ rating: 4, content: 'Хорошо посидели' }]);
   });
 
+  // Отпечаток автора рядом с отзывом (services/reviewAuthorMarks.js): секрет —
+  // на сервере, а скрипт идёт с машины оператора; без секрета он говорит, что
+  // вернувшийся сможет написать отзыв снова.
+  test.each([
+    ['секрета нет — отпечатка нет, и скрипт об этом говорит', '', 0],
+    ['секрет есть — отпечаток оставлен', 'test-only-review-author-secret-0123456789', 1],
+  ])('отзыв удалённой учётки: %s', async (_name, secret, marks) => {
+    const p = await person();
+    await query('UPDATE users SET email_verified = TRUE WHERE id = $1', [p.id]);
+    const { establishment } = await createPartnerWithEstablishment('active');
+    await createTestReview(p.id, establishment.id, { rating: 4, content: 'Хорошо посидели' });
+
+    const result = runScript(SCRIPT, [`--email=${p.email}`, '--yes'], {
+      env: { ...process.env, REVIEW_AUTHOR_SECRET: secret },
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout.includes('No mark of the author was left beside the reviews')).toBe(marks === 0);
+    expect((await query('SELECT COUNT(*)::int AS n FROM review_author_marks')).rows[0].n).toBe(marks);
+  });
+
   test('вывод не называет человека: ни почты, ни имени, ни телефона', async () => {
     const p = await person({ name: 'Анна Заявкина', phone: '+375297654321' });
 

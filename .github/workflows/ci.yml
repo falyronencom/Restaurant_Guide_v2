@@ -96,6 +96,8 @@ jobs:
         # она намеренно отказывается), refresh-token-storage.test.js накатывает её сам.
         # 043 (текст отзыва необязателен) — на снапшоте ничего не меняет: колонки
         # content и text в нём уже без NOT NULL, check_content_length из 007 нет.
+        # 044 (review_author_marks) — новая таблица, в снапшоте её ещё нет; код
+        # живёт и без неё, review-after-deletion.test.js сам снимает и возвращает.
         # 030 НЕ применяется намеренно: он dormant до real-500 (ROADMAP),
         # а canon-check.integration.test.js создаёт собственную scratch-БД и
         # накатывает его туда сам.
@@ -116,6 +118,7 @@ jobs:
 
           psql -h localhost -U postgres -d restaurant_guide_test -v ON_ERROR_STOP=1 -q -f backend/migrations/042_two_photo_kinds.sql
           psql -h localhost -U postgres -d restaurant_guide_test -v ON_ERROR_STOP=1 -q -f backend/migrations/043_review_text_optional.sql
+          psql -h localhost -U postgres -d restaurant_guide_test -v ON_ERROR_STOP=1 -q -f backend/migrations/044_review_author_marks.sql
 
       - name: Создать backend/.env.test
         # Файл гитигнорен, а setup-env.js и globalSetup.js читают его по пути.
