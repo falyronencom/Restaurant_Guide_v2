@@ -10,31 +10,25 @@ import { COOKIE_ACCESS, COOKIE_REFRESH } from '@/lib/auth/session';
  * P2 3; part Б, finding 4), the visitor's account (part Б's findings 1 and 3,
  * 10.12.2026); of the address assist and the error reports (api/geocode,
  * api/client-error, 11.12.2026) — the reading alone, guests are answered
- * there too. Until then a body was read whole before anything told the
- * handler that a session was there at all — outside a browser Origin is
- * whatever the caller writes, and the one instance of the site could be made
- * to buffer bodies without bound, each for as long as Node waits for a
- * request.
+ * there too.
  *
  * Of the refusals only the late one closes the connection: its sender is slow
- * for certain, and would hold it until the site lets go of it
- * (lib/request-time-limit.ts). The others leave it open: the form of a
- * partner whose session ran out may still be on its way, and a connection
- * closed under it may take the answer along.
+ * for certain. The others leave it open: the form of a partner whose session
+ * ran out may still be on its way, and a connection closed under it may take
+ * the answer along.
  */
 
 /**
  * The bound of the card form's body — the save (PUT) and the create (part Б of
- * «Кабинет партнёра на сайте», finding 4 of part 1: both routes read the body
- * whole before anything said a session was there, and without a bound). The
- * largest body the real form can build (measured 11.12.2026 by the form's own
- * serializers and the client's JSON.stringify — partner-form-body-bound.test.ts):
- * every media slot taken — in a save by a new file in place of the one the
- * server holds, so that the links of both go (V5) — every text at the length
- * the server takes, written in the costliest characters JSON makes, each link
- * 512 bytes — 53 052 bytes for a create, 75 668 for a save; with the texts in
- * Russian at the same lengths and links as an upload gives them (≈ 155 bytes)
- * — 17 675 and 24 481. Room ×3.4 over the costliest: 256 KB. The API takes up
+ * «Кабинет партнёра на сайте», finding 4 of part 1). The largest body the
+ * real form can build (measured 11.12.2026 by the form's own serializers and
+ * the client's JSON.stringify — partner-form-body-bound.test.ts): every media
+ * slot taken — in a save by a new file in place of the one the server holds,
+ * so that the links of both go (V5) — every text at the length the server
+ * takes, written in the costliest characters JSON makes, each link 512 bytes
+ * — 53 052 bytes for a create, 75 668 for a save; with the texts in Russian
+ * at the same lengths and links as an upload gives them (≈ 155 bytes) —
+ * 17 675 and 24 481. Room ×3.4 over the costliest: 256 KB. The API takes up
  * to 10 MB (backend errorHandler.js BODY_LIMIT_MB).
  */
 export const MAX_CARD_FORM_BODY_BYTES = 256 * 1024;
@@ -49,8 +43,7 @@ export const MAX_ACCOUNT_BODY_BYTES = 4 * 1024;
 
 /**
  * How long the whole of a body may take to arrive. The largest body the card
- * form really sends (≈ 24 KB) needs 13 kbit/s for it; before, a slow sender
- * was waited for until Node gave up on the request (300 s and up).
+ * form really sends (≈ 24 KB) needs 13 kbit/s for it.
  */
 export const BODY_DEADLINE_MS = 15_000;
 
@@ -83,9 +76,7 @@ export function refuseWithoutSession(request: Request): Response | null {
 /**
  * The pieces of a body put together, or the 413 once they pass `maxBytes`;
  * once it `isOver`, no more of them are taken — null. One buffer takes them
- * as they come, with room for as much again: kept as pieces, a body sent in
- * single bytes took 130 to 190 times its size (measured on `next start`,
- * 11.12.2026).
+ * as they come, with room for as much again.
  */
 async function gather(
   reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -137,8 +128,7 @@ export async function readBodyText(request: Request, maxBytes: number): Promise<
     timer = setTimeout(resolve, BODY_DEADLINE_MS, null);
   });
   try {
-    // By the clock as well: pieces that are there at once, with not a byte in
-    // them, would go on for ever and leave the timer no turn.
+    // The deadline holds by the clock too, looked at with every piece.
     const isOver = () => over || performance.now() >= deadline;
     const read = await Promise.race([gather(stream.getReader(), maxBytes, isOver), late]);
     return read ?? refuse('NETWORK', 400, { Connection: 'close' });

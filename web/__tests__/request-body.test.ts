@@ -111,12 +111,12 @@ describe('the deadline', () => {
     expect(given).toBeLessThanOrEqual(16); // the one under way at the deadline is the last
   });
 
-  it('pieces with not a byte in them do not put it off, though they leave the timer no turn', async () => {
+  it('pieces with not a byte in them do not put it off', async () => {
     let given = 0;
     const empty: Source = {
       pull(controller) {
         given += 1;
-        if (given === 40_000) controller.close(); // they would go on for ever
+        if (given === 40_000) controller.close(); // long past the deadline
         else controller.enqueue(new Uint8Array(0));
       },
     };

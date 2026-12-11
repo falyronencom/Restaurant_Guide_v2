@@ -17,7 +17,9 @@ import { join, resolve } from 'node:path';
 
 import nextConfig from '../next.config';
 
-const BOUND = 64 * 1024;
+/** The bound of the site, in bytes: its setting is so many kilobytes — "64kb". */
+const SETTING = nextConfig.experimental?.serverActions?.bodySizeLimit;
+const BOUND = Number(/^(\d+)kb$/.exec(String(SETTING))?.[1]) * 1024;
 /** How many times over the largest of the forms fits. */
 const ROOM = 4;
 /** The hearts of as many cards on one page; the catalogue is far from it. */
@@ -30,7 +32,7 @@ const PAGE = `/${'p'.repeat(2_000)}`;
 /** Six bytes a character in JSON. */
 const costly = (length: number) => String.fromCharCode(1).repeat(length);
 const EMAIL = 'e'.repeat(254);
-const PASSWORD = '字'.repeat(1_000); // neither the form nor the server has a longest one
+const PASSWORD = '字'.repeat(1_000); // far longer than anyone's
 
 const json = async (...args: unknown[]) => new TextEncoder().encode(JSON.stringify(args)).byteLength;
 
@@ -81,7 +83,7 @@ const FORMS: Record<string, () => Promise<number>> = {
 };
 
 it('the bound is 64 KB', () => {
-  expect(nextConfig.experimental?.serverActions?.bodySizeLimit).toBe('64kb');
+  expect(SETTING).toBe('64kb');
 });
 
 it('every action of the site is measured', () => {
