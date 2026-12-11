@@ -45,6 +45,7 @@ import { CopyFromPrevious } from './CopyFromPrevious';
 import { HoursSection } from './HoursSection';
 import { MediaSection } from './MediaSection';
 import { StickySidebar } from './StickySidebar';
+import type { FormChange } from './types';
 
 /*
  * Wizard orchestrator (Phase C Slice 1, Segment B). One controlled form serves
@@ -279,10 +280,10 @@ export function EstablishmentWizard(props: Props) {
   }, [isEdit, status, lsKey]);
 
   const patch = useCallback(
-    (partial: Partial<WizardFormState>) => {
+    (change: FormChange) => {
       if (readOnly) return;
       touchedRef.current = true;
-      setForm((prev) => ({ ...prev, ...partial }));
+      setForm((prev) => ({ ...prev, ...(typeof change === 'function' ? change(prev) : change) }));
     },
     [readOnly],
   );

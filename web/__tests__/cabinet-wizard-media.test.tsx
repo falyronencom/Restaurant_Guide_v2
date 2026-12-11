@@ -7,6 +7,7 @@
  * она открылась или они ушли с её последним удачным сохранением. Сервер удаляет
  * файл, только если он назван виденным и в списке его больше нет; файл, который
  * добавили в другом окне, форма виденным не назовёт — и он останется.
+ * Здесь же — предел 20 фото меню и загрузка, во время которой партнёр правит.
  * Сеть подменена на уровне клиентских вызовов (lib/partner/client, upload).
  */
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -551,5 +552,109 @@ describe('А4 — не больше 20 фото меню', () => {
     await autosave();
     expect(screen.getByText('Фото заведения — 21/30')).toBeInTheDocument();
     expect(lastSave().interior_photos).toEqual([...photos(20), NEW_HALL]);
+  });
+});
+
+describe('А6 — убранное, пока грузилось другое, не возвращается', () => {
+  /** Партнёр выбрал файл, загрузка идёт; закончить её — `up.resolve(uploaded(…))`. */
+  async function startUpload(field: 'interior' | 'menu' | 'pdf') {
+    const up = deferred<unknown>();
+    (field === 'pdf' ? attachMock : uploadMock).mockReturnValueOnce(up.promise);
+    pick(field, field === 'pdf' ? 'новое.pdf' : 'new.jpg');
+    await tick();
+    return up;
+  }
+
+  it('фото заведения', async () => {
+    await openCard();
+
+    const up = await startUpload('interior');
+    removePhoto(TERRACE);
+    up.resolve(uploaded(NEW_HALL));
+    await autosave();
+    expect(lastSave().interior_photos).toEqual([HALL, NEW_HALL]);
+    expect(screen.getByText('Фото заведения — 2/30')).toBeInTheDocument();
+  });
+
+  it('фото меню', async () => {
+    await openCard();
+
+    const up = await startUpload('menu');
+    removePhoto(MENU_1);
+    up.resolve(uploaded(NEW_MENU));
+    await autosave();
+    expect(lastSave().menu_photos).toEqual([MENU_2, NEW_MENU, MENU_PDF]);
+  });
+
+  it('PDF меню', async () => {
+    await openCard();
+
+    const up = await startUpload('pdf');
+    removePdf('old.pdf');
+    up.resolve(uploaded(NEW_PDF));
+    await autosave();
+    expect(lastSave().menu_photos).toEqual([MENU_1, MENU_2, NEW_PDF]);
+    expect(screen.queryByText('old.pdf')).not.toBeInTheDocument();
+  });
+
+  it('обложка, которую сменили', async () => {
+    await openCard();
+
+    const up = await startUpload('interior');
+    makeCover(TERRACE);
+    up.resolve(uploaded(NEW_HALL));
+    await autosave();
+    expect(lastSave()).toMatchObject({ interior_photos: [HALL, TERRACE, NEW_HALL], primary_photo: TERRACE });
+  });
+
+  it('обложка, чьё фото убрали', async () => {
+    await openCard();
+
+    const up = await startUpload('interior');
+    removePhoto(HALL);
+    up.resolve(uploaded(NEW_HALL));
+    await autosave();
+    expect(lastSave()).toMatchObject({ interior_photos: [TERRACE, NEW_HALL], primary_photo: TERRACE });
+  });
+
+  it('убрали все фото заведения: остаётся загруженное, оно и обложка', async () => {
+    await openCard();
+
+    const up = await startUpload('interior');
+    removePhoto(HALL);
+    removePhoto(TERRACE);
+    up.resolve(uploaded(NEW_HALL));
+    await autosave();
+    expect(lastSave()).toMatchObject({ interior_photos: [NEW_HALL], primary_photo: NEW_HALL });
+  });
+
+  it.each([
+    ['фото заведения', 'interior', NEW_HALL, () => removePhoto(TERRACE), { interior_photos: [HALL, NEW_HALL] }],
+    ['фото меню', 'menu', NEW_MENU, () => removePhoto(MENU_1), { menu_photos: [MENU_2, NEW_MENU, MENU_PDF] }],
+    ['PDF меню', 'pdf', NEW_PDF, () => removePdf('old.pdf'), { menu_photos: [MENU_1, MENU_2, NEW_PDF] }],
+  ] as const)('убирают в тот миг, когда загрузка кончилась, — загруженное не пропадает: %s', async (_name, field, url, remove, sent) => {
+    await openCard();
+
+    const up = await startUpload(field);
+    await act(async () => {
+      up.resolve(uploaded(url));
+      for (let i = 0; i < 12; i += 1) await Promise.resolve();
+      // Форма файл приняла, на экране его ещё нет — и партнёр жмёт крестик у другого.
+      remove();
+    });
+    await autosave();
+    expect(lastSave()).toMatchObject(sent);
+  });
+
+  it('убранное успело сохраниться, пока шла загрузка, — и всё равно не возвращается', async () => {
+    await openCard();
+
+    const up = await startUpload('menu');
+    removePhoto(MENU_1);
+    await autosave();
+    expect(lastSave().menu_photos).toEqual([MENU_2, MENU_PDF]);
+    up.resolve(uploaded(NEW_MENU));
+    await autosave();
+    expect(lastSave().menu_photos).toEqual([MENU_2, NEW_MENU, MENU_PDF]);
   });
 });
