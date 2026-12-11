@@ -7,7 +7,7 @@
  * Content-Length precheck rejects undeclared/oversized bodies BEFORE any
  * buffering, the payload is validated and field-capped before the single
  * console.error, no IP-derived data is logged, and the instance-wide
- * throttle caps a storm.
+ * throttle caps a storm. And the body is waited for 15 s, no longer.
  *
  * NOTE: the handler keeps its throttle window in module state, so the 429
  * test must stay LAST in the shared-module block — it deliberately exhausts
@@ -24,7 +24,7 @@ import { POST as clientErrorPost } from '@/app/api/client-error/route';
 const SAME = { origin: 'http://localhost:3000', host: 'localhost:3000' };
 const CROSS = { origin: 'http://evil.example', host: 'localhost:3000' };
 
-type FakeRequest = Request & { json: jest.Mock };
+type FakeRequest = Request & { text: jest.Mock };
 
 function makeRequest(
   headers: Record<string, string>,
@@ -47,11 +47,25 @@ function makeRequest(
     headers: { get: (k: string) => merged[k.toLowerCase()] ?? null },
     // A mock, so "before buffering" is observable: reading the body is the
     // buffering step, and the 413 cases assert it never happened.
-    json: jest.fn(async () => {
-      if (body === undefined) throw new Error('no body');
-      return body;
-    }),
+    body: null,
+    text: jest.fn(async () => (body === undefined ? '{"message":' : JSON.stringify(body))),
   } as unknown as FakeRequest;
+}
+
+/** A request of a real body: `text` comes, and then it breaks off or falls silent. */
+function unfinished(text: string, then: 'break' | 'silence'): Request {
+  let given = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (given && then === 'break') controller.error(new Error('the connection is gone'));
+      else if (given) return new Promise<void>(() => {});
+      else controller.enqueue(new TextEncoder().encode(text));
+      given = true;
+      return undefined;
+    },
+  });
+  const init = { method: 'POST', headers: { ...SAME, 'content-length': '64' }, body, duplex: 'half' };
+  return new Request('http://localhost:3000/api/client-error', init as RequestInit);
 }
 
 let errorSpy: jest.SpyInstance;
@@ -76,7 +90,7 @@ describe('client-error beacon', () => {
     const req = makeRequest(SAME, { message: 'x' }, { contentLength: null });
     const res = await clientErrorPost(req);
     expect(res.status).toBe(413);
-    expect(req.json).not.toHaveBeenCalled();
+    expect(req.text).not.toHaveBeenCalled();
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
@@ -88,8 +102,8 @@ describe('client-error beacon', () => {
     expect(big.status).toBe(413);
     expect(junk.status).toBe(413);
     // Refused before buffering: the body was never read.
-    expect(bigReq.json).not.toHaveBeenCalled();
-    expect(junkReq.json).not.toHaveBeenCalled();
+    expect(bigReq.text).not.toHaveBeenCalled();
+    expect(junkReq.text).not.toHaveBeenCalled();
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
@@ -97,17 +111,40 @@ describe('client-error beacon', () => {
     const atCapReq = makeRequest(SAME, { message: 'at cap' }, { contentLength: '32768' });
     const overReq = makeRequest(SAME, { message: 'over' }, { contentLength: '32769' });
     expect((await clientErrorPost(atCapReq)).status).toBe(204);
+    expect(atCapReq.text).toHaveBeenCalledTimes(1); // so it is read, and not by another name
     expect((await clientErrorPost(overReq)).status).toBe(413);
-    expect(overReq.json).not.toHaveBeenCalled();
+    expect(overReq.text).not.toHaveBeenCalled();
   });
 
   it('rejects a malformed JSON body with 400 without logging', async () => {
-    // Declared small length, but json() throws (invalid JSON on the wire)
+    // Declared small length, but what comes is not JSON
     const res = await clientErrorPost(
       makeRequest(SAME, undefined, { contentLength: '10' }),
     );
     expect(res.status).toBe(400);
     expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects a body that breaks off with 400 without logging', async () => {
+    const res = await clientErrorPost(unfinished('{"message":"x"', 'break'));
+    expect([res.status, res.headers.get('connection'), await res.text()]).toEqual([400, null, '']);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('refuses a body that does not come, at 15 s: 400 without a body, the connection closed', async () => {
+    jest.useFakeTimers();
+    try {
+      const answers: Response[] = [];
+      void clientErrorPost(unfinished('{"message":"x"', 'silence')).then((res) => answers.push(res));
+      await jest.advanceTimersByTimeAsync(14_900);
+      expect(answers).toEqual([]);
+      await jest.advanceTimersByTimeAsync(100);
+      expect(answers.map((res) => [res.status, res.headers.get('connection')])).toEqual([[400, 'close']]);
+      expect(await answers[0].text()).toBe('');
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('rejects a body without a message with 400', async () => {

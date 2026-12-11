@@ -62,6 +62,17 @@ const nextConfig: NextConfig = {
     })),
   },
 
+  experimental: {
+    /*
+     * The most a Server Action reads of a request: 64 KB, not Next's 1 MB.
+     * What the pages send them is kilobytes — the largest is the list of the
+     * cards whose hearts to fill, 39 bytes a card
+     * (server-action-body-bound.test.ts). Files and the cabinet's forms go
+     * through Route Handlers, which have bounds of their own.
+     */
+    serverActions: { bodySizeLimit: '64kb' },
+  },
+
   /*
    * Static security headers for every route (OSB-P3).
    *
