@@ -170,6 +170,31 @@ describe('parsePeriod', () => {
     const result = parsePeriod('30d');
     expect(result.prevStart.getTime()).toBeLessThan(result.prevEnd.getTime());
   });
+
+  // The longest period is 3660 days — written as a number here: a test that
+  // reads the limit from the code it checks agrees with any value.
+
+  test.each([
+    ['period code', ['3660d']],
+    ['custom from/to', [undefined, '2016-01-01', '2026-01-07']],
+  ])('the longest period is accepted, %s — exactly 3660 days', (_label, args) => {
+    const { startDate, endDate } = parsePeriod(...args);
+    expect(endDate.getTime() - startDate.getTime()).toBe(3660 * ONE_DAY_MS);
+  });
+
+  test.each([
+    ['period code, a day more', ['3661d']],
+    ['custom from/to, a day more', [undefined, '2016-01-01', '2026-01-08']],
+    // A start no Date can hold leaves the length NaN — not longer than any
+    // limit.
+    ['period code, beyond the calendar', ['999999999999999d']],
+  ])('a longer period is refused: %s', (_label, args) => {
+    expect(() => parsePeriod(...args)).toThrow(expect.objectContaining({
+      statusCode: 400,
+      code: 'INVALID_PERIOD',
+      message: 'Period must not exceed 3660 days',
+    }));
+  });
 });
 
 // ============================================================================
@@ -345,5 +370,10 @@ describe('fillDateGaps', () => {
 
     expect(result[1].date).toBe('2026-01-02');
     expect(result[1].count).toBe(5);
+  });
+
+  test('a chart has at most as many points as the longest period has days', () => {
+    expect(fillDateGaps([], utc(2016, 1, 1), utc(2026, 1, 8), 'day')).toHaveLength(3660);
+    expect(() => fillDateGaps([], utc(2016, 1, 1), utc(2026, 1, 9), 'day')).toThrow(RangeError);
   });
 });
