@@ -79,6 +79,7 @@ export function BasicInfoSection({ form, patch, disabled }: SectionProps) {
             aria-invalid={errors.phone ? true : undefined}
             aria-describedby={errors.phone ? 'f-phone-error' : undefined}
             disabled={disabled}
+            maxLength={30}
             inputMode="tel"
             onChange={(e) => patch({ phone: e.target.value })}
             placeholder="+375291234567"
@@ -97,6 +98,7 @@ export function BasicInfoSection({ form, patch, disabled }: SectionProps) {
             aria-invalid={errors.email ? true : undefined}
             aria-describedby={errors.email ? 'f-email-error' : undefined}
             disabled={disabled}
+            maxLength={254}
             onChange={(e) => patch({ email: e.target.value })}
             placeholder="info@example.by"
           />
@@ -115,6 +117,7 @@ export function BasicInfoSection({ form, patch, disabled }: SectionProps) {
           aria-invalid={errors.website ? true : undefined}
           aria-describedby={errors.website ? 'f-website-error' : undefined}
           disabled={disabled}
+          maxLength={255}
           inputMode="url"
           onChange={(e) => patch({ website: e.target.value })}
           placeholder="https://…"

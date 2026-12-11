@@ -509,6 +509,12 @@ export type CreateEstablishmentPayload = {
 export type UpdateEstablishmentPayload = Partial<
   Omit<CreateEstablishmentPayload, 'menu_pdfs' | 'phone' | 'email' | 'website' | 'price_range'>
 > & {
+  /** The files of each list the form knows the server to hold (V5, 11.12.2026):
+   *  the save deletes a missing file only when it is named here, and leaves
+   *  one the form never saw; [] — deletes none. Absent (an old client) —
+   *  deletes everything its list lacks. */
+  interior_photos_seen?: string[];
+  menu_photos_seen?: string[];
   /** null erases a value the partner cleared (backend validateUpdate takes null
    *  as «стереть»); an absent field is left as stored. */
   phone?: string | null;

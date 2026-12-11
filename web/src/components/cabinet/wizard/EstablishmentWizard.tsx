@@ -45,6 +45,7 @@ import { CopyFromPrevious } from './CopyFromPrevious';
 import { HoursSection } from './HoursSection';
 import { MediaSection } from './MediaSection';
 import { StickySidebar } from './StickySidebar';
+import type { FormChange } from './types';
 
 /*
  * Wizard orchestrator (Phase C Slice 1, Segment B). One controlled form serves
@@ -266,17 +267,23 @@ export function EstablishmentWizard(props: Props) {
       if (kept?.draftId) {
         setDraftId(kept.draftId);
         draftIdRef.current = kept.draftId;
-        savedRef.current = server;
+        // The check did not reach the server: this browser's copy knows none of
+        // the draft's files — its save names none seen and removes none (V5) —
+        // and the cover it was kept with is not a choice made here.
+        savedRef.current = server ?? {
+          ...emptyForm(),
+          primaryPhotoUrl: formRef.current.primaryPhotoUrl,
+        };
       }
       setHydrated(true);
     })();
   }, [isEdit, status, lsKey]);
 
   const patch = useCallback(
-    (partial: Partial<WizardFormState>) => {
+    (change: FormChange) => {
       if (readOnly) return;
       touchedRef.current = true;
-      setForm((prev) => ({ ...prev, ...partial }));
+      setForm((prev) => ({ ...prev, ...(typeof change === 'function' ? change(prev) : change) }));
     },
     [readOnly],
   );

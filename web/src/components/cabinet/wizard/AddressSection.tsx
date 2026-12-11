@@ -96,12 +96,15 @@ export function AddressSection({ form, patch, disabled }: SectionProps) {
         </select>
       </Field>
 
+      {/* The two go as one address, «street, building»: the server takes 500
+          characters of it. */}
       <div className="grid gap-l sm:grid-cols-2">
         <Field label="Улица" htmlFor="f-street">
           <Input
             id="f-street"
             value={form.street}
             disabled={disabled}
+            maxLength={450}
             onChange={(e) => patch({ street: e.target.value })}
             placeholder="проспект Независимости"
           />
@@ -111,6 +114,7 @@ export function AddressSection({ form, patch, disabled }: SectionProps) {
             id="f-building"
             value={form.building}
             disabled={disabled}
+            maxLength={48}
             onChange={(e) => patch({ building: e.target.value })}
             placeholder="10"
           />
